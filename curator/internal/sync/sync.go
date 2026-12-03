@@ -201,7 +201,7 @@ func readTopics(ctx context.Context, local *pgxpool.Pool) ([]topicRow, [][2]stri
 func readProfessions(ctx context.Context, local *pgxpool.Pool) ([]catalog.Profession, error) {
 	rows, err := local.Query(ctx, `
 		SELECT p.slug, p.name, p.description,
-		       COALESCE(array_agg(t.slug ORDER BY pt.position) FILTER (WHERE t.id IS NOT NULL), '{}'), p.launched
+		       COALESCE(array_agg(t.slug ORDER BY pt.position) FILTER (WHERE t.id IS NOT NULL), '{}'), p.launched, p.kind
 		FROM professions p
 		LEFT JOIN profession_topics pt ON pt.profession_id = p.id
 		LEFT JOIN topics t ON t.id = pt.topic_id
