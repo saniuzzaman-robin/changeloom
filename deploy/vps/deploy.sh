@@ -3,7 +3,7 @@
 # next to compose.yaml and changeloom.caddy; the CI deploy job calls it over SSH.
 # Usage: deploy.sh <tag>   (the image tag, normally the commit SHA)
 # Steps: install the Caddy site file if it changed, pull the image, run goose migrations with
-# MIGRATE_DATABASE_URL from migrate.env, start the api and wait until /ready passes. If the api does not
+# MIGRATE_DATABASE_URL from migrate.env, start the api and wait until its healthcheck and /ready pass. If the api does not
 # become healthy it restarts the previous tag (from current-tag). Migrations are not rolled back, so they must
 # stay compatible with the previous release (Cloud Run prod also runs against the same database).
 # See deploy/README.md, section VPS.
@@ -41,9 +41,16 @@ RUN_AS="$(id -u):$(id -g)"
 export RUN_AS
 compose() { docker compose -f "$APP_DIR/compose.yaml" "$@"; }
 
-# up <tag>: starts that tag and waits for the healthcheck.
+# up <tag>: starts that tag, waits for the healthcheck, then checks the database once. The healthcheck
+# is /health, which does not touch the database, so it cannot keep Neon compute awake; /ready does.
 up() {
-	API_IMAGE="$IMAGE_REPO:$1" compose up -d --wait --wait-timeout "$READY_TIMEOUT" api
+	local image="$IMAGE_REPO:$1" attempt
+	API_IMAGE="$image" compose up -d --wait --wait-timeout "$READY_TIMEOUT" api || return 1
+	for attempt in 1 2 3 4 5; do
+		API_IMAGE="$image" compose exec -T api wget -q -O /dev/null http://127.0.0.1:8080/ready && return 0
+		sleep 3
+	done
+	return 1
 }
 
 previous=""

@@ -117,6 +117,13 @@ class ChangeloomApi(
             setBody(PutProfessionsRequest(slugs))
         }.parse()
 
+    suspend fun putMyInterests(slugs: List<String>): Me =
+        client.put("v1/me/interests") {
+            authorize()
+            contentType(ContentType.Application.Json)
+            setBody(PutInterestsRequest(slugs))
+        }.parse()
+
     /** Sets the country that scopes deal stories; null clears it. */
     suspend fun putMyCountry(country: String?): Me =
         client.put("v1/me/country") {

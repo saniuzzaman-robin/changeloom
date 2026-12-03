@@ -12,6 +12,11 @@ professions:
     name: Data Scientist
     description: Analyses data and builds models.
     topics: [ai, databases, languages]
+  - slug: tinkerer
+    name: Tinkerer
+    description: Reads about programming for fun.
+    kind: interest
+    topics: [languages, web]
 topics:
   - slug: languages
     name: Languages

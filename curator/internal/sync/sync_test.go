@@ -83,6 +83,17 @@ func TestPushCatalogFlags(t *testing.T) {
 		t.Errorf("engineer not synced as launched")
 	}
 
+	if n := count(t, remote, `SELECT count(*) FROM professions WHERE slug = 'engineer' AND kind = 'profession'`); n != 1 {
+		t.Errorf("engineer not synced with kind profession")
+	}
+	exec(t, local, `INSERT INTO professions (slug, name, kind, launched) VALUES ('gamer', 'Gamer', 'interest', true)`)
+	if _, err := cursync.Push(ctx, local, remote, config.EnvStaging, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, remote, `SELECT count(*) FROM professions WHERE slug = 'gamer' AND kind = 'interest'`); n != 1 {
+		t.Errorf("gamer not synced with kind interest")
+	}
+
 	// Flags cleared locally are cleared remotely.
 	exec(t, local, `UPDATE topics SET headline = false`)
 	exec(t, local, `UPDATE professions SET launched = false`)

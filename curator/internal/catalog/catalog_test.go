@@ -52,6 +52,12 @@ topics: [{slug: a, name: A, priority: 3}, {slug: b, name: B, priority: 3}]`, `ro
 		{"unknown key", `[{slug: a, name: A, priority: 3, hint: [https://example.com]}]`, "field hint not found"},
 		{"nothing launched", `professions: [{slug: p, name: P, topics: [a]}]
 topics: [{slug: a, name: A, priority: 3}]`, "no profession has launch: true"},
+		{"bad kind", `professions: [{slug: p, name: P, topics: [a], launch: true, kind: hobby}]
+topics: [{slug: a, name: A, priority: 3}]`, `kind "hobby"`},
+		{"interest launched does not count for professions", `professions: [{slug: p, name: P, topics: [a], kind: interest, launch: true}]
+topics: [{slug: a, name: A, priority: 3}]`, "no profession has launch: true"},
+		{"no interest launched", `professions: [{slug: p, name: P, topics: [a], launch: true}, {slug: i, name: I, topics: [a], kind: interest}]
+topics: [{slug: a, name: A, priority: 3}]`, "no interest has launch: true"},
 		{"replaces a catalog topic", `[{slug: a, name: A, priority: 3, children: [{slug: a/x, name: X}, {slug: a/y, name: Y, replaces: [a/x]}]}]`, `replaces "a/x", which is still in the catalog`},
 		{"replaced twice", `[{slug: a, name: A, priority: 3, replaces: [old], children: [{slug: a/x, name: X, replaces: [old]}]}]`, `both replace "old"`},
 		{"bad replaced slug", `[{slug: a, name: A, priority: 3, replaces: [old/x/y]}]`, `topic "a" replaces: topic slug "old/x/y"`},
@@ -233,5 +239,35 @@ topics: [{slug: a, name: A, priority: 3, children: [{slug: a/x, name: X2}]}]`))
 	}
 	if got, want := flags(launchedSQL), map[string]bool{"p": false, "q": true}; !maps.Equal(got, want) {
 		t.Fatalf("launched after swap = %v, want %v", got, want)
+	}
+}
+
+func TestSeedKinds(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	c, err := catalog.Parse([]byte(`
+professions:
+  - {slug: p, name: P, topics: [a], launch: true}
+  - {slug: i, name: I, topics: [a], launch: true, kind: interest}
+topics: [{slug: a, name: A, priority: 3}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Seed(ctx, pool, c); err != nil {
+		t.Fatal(err)
+	}
+	kind := func(slug string) string {
+		var k string
+		if err := pool.QueryRow(ctx, `SELECT kind FROM professions WHERE slug = $1`, slug).Scan(&k); err != nil {
+			t.Fatalf("kind of %s: %v", slug, err)
+		}
+		return k
+	}
+	if got := kind("p"); got != "profession" {
+		t.Errorf("kind of p = %q, want profession (the default)", got)
+	}
+	if got := kind("i"); got != "interest" {
+		t.Errorf("kind of i = %q, want interest", got)
 	}
 }

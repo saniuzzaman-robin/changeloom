@@ -22,7 +22,7 @@ WHERE EXISTS (SELECT 1 FROM user_topics ut WHERE ut.topic_id = t.id)
 ORDER BY t.slug;
 
 -- name: ListProfessions :many
-SELECT p.slug, p.name, p.description, p.launched,
+SELECT p.slug, p.name, p.description, p.launched, p.kind,
     COALESCE(
         array_agg(t.slug ORDER BY pt.position, t.slug) FILTER (WHERE t.id IS NOT NULL),
         '{}'
@@ -34,13 +34,13 @@ GROUP BY p.id
 ORDER BY p.name, p.slug;
 
 -- name: GetProfessionIDsBySlugs :many
-SELECT id, slug FROM professions WHERE slug = ANY(@slugs::text[]);
+SELECT id, slug FROM professions WHERE slug = ANY(@slugs::text[]) AND kind = @kind;
 
 -- name: UpsertProfession :one
-INSERT INTO professions (slug, name, description, position)
-VALUES (@slug, @name, @description, @position)
+INSERT INTO professions (slug, name, description, position, kind)
+VALUES (@slug, @name, @description, @position, @kind)
 ON CONFLICT (slug) DO UPDATE
-SET name = EXCLUDED.name, description = EXCLUDED.description, position = EXCLUDED.position, updated_at = now()
+SET name = EXCLUDED.name, description = EXCLUDED.description, position = EXCLUDED.position, kind = EXCLUDED.kind, updated_at = now()
 RETURNING id;
 
 -- name: DeleteProfessionTopics :exec

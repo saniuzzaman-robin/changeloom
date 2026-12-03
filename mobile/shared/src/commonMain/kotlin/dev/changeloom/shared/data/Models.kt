@@ -25,7 +25,12 @@ data class Profession(
 )
 
 @Serializable
-data class TopicList(val items: List<Topic>, val professions: List<Profession> = emptyList())
+data class TopicList(
+    val items: List<Topic>,
+    val professions: List<Profession> = emptyList(),
+    /** What readers like (gaming, movies...); same shape as a profession, picked separately. Absent from older servers. */
+    val interests: List<Profession> = emptyList(),
+)
 
 /** Topics near the followed ones that the user might follow, best first (`GET /v1/me/topic-suggestions`). */
 @Serializable
@@ -41,6 +46,7 @@ data class Me(
     val email: String? = null,
     val topics: List<String>,
     val professions: List<String> = emptyList(),
+    val interests: List<String> = emptyList(),
     /** ISO 3166-1 alpha-2 code the user chose; null until set. */
     val country: String? = null,
     val stats: MeStats = MeStats(),
@@ -58,6 +64,11 @@ data class PutTopicsRequest(
 @Serializable
 data class PutProfessionsRequest(
     @SerialName("professions") val professions: List<String>,
+)
+
+@Serializable
+data class PutInterestsRequest(
+    @SerialName("interests") val interests: List<String>,
 )
 
 @Serializable

@@ -49,15 +49,25 @@ const (
 	DefaultPriority = 3
 )
 
-// Profession is a profession users can pick. Topics are root topic slugs in display order.
-// Launch professions are offered at onboarding and their topics are fetched without demand; the
-// others stay valid for users who already picked them.
+// Kinds of Profession. An interest is what a user likes to read about rather than what they do for
+// work; it works the same way and the API lists it apart.
+const (
+	KindProfession = "profession"
+	KindInterest   = "interest"
+)
+
+// Profession is a profession or an interest users can pick (see Kind). Topics are root topic slugs
+// in display order. Launch entries are offered at onboarding and their topics are fetched without
+// demand; the others stay valid for users who already picked them.
 type Profession struct {
 	Slug        string   `yaml:"slug"`
 	Name        string   `yaml:"name"`
 	Description string   `yaml:"description"`
 	Topics      []string `yaml:"topics"`
 	Launch      bool     `yaml:"launch"`
+	// Kind is KindProfession (the default when empty) or KindInterest. Keep it last: readProfessions
+	// scans columns by position.
+	Kind string `yaml:"kind"`
 }
 
 // Catalog is the professions and the topic tree.
@@ -163,10 +173,15 @@ func (c Catalog) validateProfessions() error {
 	}
 	mapped := map[string]bool{}
 	seen := map[string]bool{}
-	launched := false
+	launched := map[string]bool{}
+	kinds := map[string]bool{}
 	for _, p := range c.Professions {
-		launched = launched || p.Launch
+		kind := cmp.Or(p.Kind, KindProfession)
+		kinds[kind] = true
+		launched[kind] = launched[kind] || p.Launch
 		switch {
+		case kind != KindProfession && kind != KindInterest:
+			return fmt.Errorf("profession %q has kind %q, want %s or %s", p.Slug, p.Kind, KindProfession, KindInterest)
 		case p.Name == "":
 			return fmt.Errorf("profession %q needs a name", p.Slug)
 		case !slugPart.MatchString(p.Slug):
@@ -192,8 +207,11 @@ func (c Catalog) validateProfessions() error {
 			return fmt.Errorf("root topic %q belongs to no profession", n.Slug)
 		}
 	}
-	if len(c.Professions) > 0 && !launched {
+	if len(c.Professions) > 0 && !launched[KindProfession] {
 		return errors.New("no profession has launch: true, so nothing would be offered at onboarding")
+	}
+	if kinds[KindInterest] && !launched[KindInterest] {
+		return errors.New("no interest has launch: true, so no interest would be offered at onboarding")
 	}
 	return nil
 }
@@ -353,15 +371,15 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, c Catalog) (Result, error) {
 func UpsertProfession(ctx context.Context, tx pgx.Tx, p Profession, position int) error {
 	var id int64
 	err := tx.QueryRow(ctx, `
-		INSERT INTO professions (slug, name, description, position, launched) VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO professions (slug, name, description, position, launched, kind) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (slug) DO UPDATE
 		SET name = EXCLUDED.name, description = EXCLUDED.description, position = EXCLUDED.position,
-		    launched = EXCLUDED.launched,
+		    launched = EXCLUDED.launched, kind = EXCLUDED.kind,
 		    updated_at = CASE
-		        WHEN (professions.name, professions.description, professions.position, professions.launched)
-		            IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.description, EXCLUDED.position, EXCLUDED.launched)
+		        WHEN (professions.name, professions.description, professions.position, professions.launched, professions.kind)
+		            IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.description, EXCLUDED.position, EXCLUDED.launched, EXCLUDED.kind)
 		        THEN now() ELSE professions.updated_at END
-		RETURNING id`, p.Slug, p.Name, p.Description, position, p.Launch).Scan(&id)
+		RETURNING id`, p.Slug, p.Name, p.Description, position, p.Launch, cmp.Or(p.Kind, KindProfession)).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("upsert profession %q: %w", p.Slug, err)
 	}

@@ -362,6 +362,35 @@ class ChangeloomApiTest {
     }
 
     @Test
+    fun topicListParsesInterestsAndOlderServersSendNone() = runTest {
+        val withInterests = MockEngine {
+            respond(
+                """{"items":[],"professions":[],"interests":[{"slug":"gamer","name":"Gamer","description":"d","topics":["gaming"],"kind":"interest"}]}""",
+                headers = jsonHeaders,
+            )
+        }
+        val api = ChangeloomApi(ChangeloomApi.createClient("http://api.test", withInterests), FakeAuth("tok"))
+        assertEquals(listOf("gaming"), api.topicList().interests.single().topics)
+
+        val older = MockEngine { respond("""{"items":[],"professions":[]}""", headers = jsonHeaders) }
+        val olderApi = ChangeloomApi(ChangeloomApi.createClient("http://api.test", older), FakeAuth("tok"))
+        assertTrue(olderApi.topicList().interests.isEmpty())
+    }
+
+    @Test
+    fun putMyInterestsSendsBearerAndSlugs() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Put, request.method)
+            assertEquals("http://api.test/v1/me/interests", request.url.toString())
+            assertEquals("Bearer tok", request.headers[HttpHeaders.Authorization])
+            assertEquals("""{"interests":["gamer","investor"]}""", (request.body as TextContent).text)
+            respond("""{"id":1,"topics":[],"professions":[],"interests":["gamer","investor"]}""", headers = jsonHeaders)
+        }
+        val api = ChangeloomApi(ChangeloomApi.createClient("http://api.test", engine), FakeAuth("tok"))
+        assertEquals(listOf("gamer", "investor"), api.putMyInterests(listOf("gamer", "investor")).interests)
+    }
+
+    @Test
     fun recordViewsPostsIdsWithBearer() = runTest {
         val engine = MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)

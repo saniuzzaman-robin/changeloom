@@ -16,8 +16,12 @@ SELECT u.country,
     )::text[] AS topics,
     ARRAY(
         SELECT p.slug FROM user_professions up JOIN professions p ON p.id = up.profession_id
-        WHERE up.user_id = u.id ORDER BY p.position, p.slug
+        WHERE up.user_id = u.id AND p.kind = 'profession' ORDER BY p.position, p.slug
     )::text[] AS professions,
+    ARRAY(
+        SELECT p.slug FROM user_professions up JOIN professions p ON p.id = up.profession_id
+        WHERE up.user_id = u.id AND p.kind = 'interest' ORDER BY p.position, p.slug
+    )::text[] AS interests,
     ARRAY(
         SELECT t.slug FROM user_topic_mutes um JOIN topics t ON t.id = um.topic_id
         WHERE um.user_id = u.id ORDER BY t.slug
@@ -53,7 +57,8 @@ DELETE FROM user_topic_mutes WHERE user_id = @user_id AND topic_id = ANY(@topic_
 DELETE FROM users WHERE id = @id;
 
 -- name: DeleteUserProfessions :exec
-DELETE FROM user_professions WHERE user_id = @user_id;
+DELETE FROM user_professions up USING professions p
+WHERE up.user_id = @user_id AND p.id = up.profession_id AND p.kind = @kind;
 
 -- name: InsertUserProfessions :exec
 INSERT INTO user_professions (user_id, profession_id)

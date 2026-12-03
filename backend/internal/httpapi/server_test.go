@@ -943,6 +943,105 @@ func TestPutMyProfessions(t *testing.T) {
 	}
 }
 
+func TestTopicsListInterestsApart(t *testing.T) {
+	e := newEnv(t)
+	var got struct {
+		Professions []httpapi.Profession `json:"professions"`
+		Interests   []httpapi.Profession `json:"interests"`
+	}
+	if code := e.do(http.MethodGet, "/v1/topics", aliceToken, nil, &got); code != http.StatusOK {
+		t.Fatalf("topics: status %d", code)
+	}
+	if len(got.Interests) != 1 || got.Interests[0].Slug != "tinkerer" || got.Interests[0].Kind == nil || *got.Interests[0].Kind != httpapi.ProfessionKindInterest {
+		t.Fatalf("interests = %+v, want only tinkerer with kind interest", got.Interests)
+	}
+	if !slices.Equal(got.Interests[0].Topics, []string{"languages", "web"}) {
+		t.Fatalf("tinkerer topics = %v", got.Interests[0].Topics)
+	}
+	for _, p := range got.Professions {
+		if p.Slug == "tinkerer" {
+			t.Fatalf("interest leaked into professions: %+v", got.Professions)
+		}
+	}
+}
+
+func TestPutMyInterests(t *testing.T) {
+	e := newEnv(t)
+	putInterests := func(slugs ...string) (int, httpapi.Me) {
+		if slugs == nil {
+			slugs = []string{} // an empty list, not JSON null (which the api rejects as missing)
+		}
+		var me httpapi.Me
+		code := e.do(http.MethodPut, "/v1/me/interests", aliceToken, map[string]any{"interests": slugs}, &me)
+		return code, me
+	}
+	getMe := func(token string) httpapi.Me {
+		var me httpapi.Me
+		if code := e.do(http.MethodGet, "/v1/me", token, nil, &me); code != http.StatusOK {
+			t.Fatalf("get me: status %d", code)
+		}
+		return me
+	}
+
+	if code := e.do(http.MethodPut, "/v1/me/professions", aliceToken, map[string]any{"professions": []string{"data-scientist"}}, nil); code != http.StatusOK {
+		t.Fatalf("put professions: status %d", code)
+	}
+	if me := getMe(aliceToken); me.Interests != nil {
+		t.Fatalf("interests before any pick = %v, want absent", *me.Interests)
+	}
+
+	code, me := putInterests("tinkerer")
+	if code != http.StatusOK || me.Interests == nil || !slices.Equal(*me.Interests, []string{"tinkerer"}) {
+		t.Fatalf("put interests: status %d, me %+v", code, me)
+	}
+	// Interests and professions are separate: neither put touches the other kind.
+	if !slices.Equal(me.Professions, []string{"data-scientist"}) {
+		t.Fatalf("professions after putting interests = %v, want data-scientist kept", me.Professions)
+	}
+	if code := e.do(http.MethodPut, "/v1/me/professions", aliceToken, map[string]any{"professions": []string{}}, nil); code != http.StatusOK {
+		t.Fatalf("clear professions: status %d", code)
+	}
+	if me := getMe(aliceToken); me.Interests == nil || !slices.Equal(*me.Interests, []string{"tinkerer"}) || len(me.Professions) != 0 {
+		t.Fatalf("after clearing professions: %+v, want interests kept", me)
+	}
+
+	// A slug of the wrong kind or an unknown one is rejected and leaves the saved set alone.
+	if code, _ := putInterests("data-scientist"); code != http.StatusBadRequest {
+		t.Fatalf("profession slug as interest: status %d, want 400", code)
+	}
+	if code := e.do(http.MethodPut, "/v1/me/professions", aliceToken, map[string]any{"professions": []string{"tinkerer"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("interest slug as profession: status %d, want 400", code)
+	}
+	if code, _ := putInterests("tinkerer", "nope"); code != http.StatusBadRequest {
+		t.Fatalf("unknown interest: status %d, want 400", code)
+	}
+	if me := getMe(aliceToken); me.Interests == nil || !slices.Equal(*me.Interests, []string{"tinkerer"}) {
+		t.Fatalf("after rejected puts: %+v", me)
+	}
+
+	// Duplicates collapse; more than the limit, a missing field and unknown fields are 400.
+	if code, me := putInterests("tinkerer", "tinkerer"); code != http.StatusOK || me.Interests == nil || len(*me.Interests) != 1 {
+		t.Fatalf("duplicate slugs: status %d, me %+v", code, me)
+	}
+	if code, _ := putInterests("a", "b", "c", "d", "e", "f"); code != http.StatusBadRequest {
+		t.Fatalf("six interests: status %d, want 400", code)
+	}
+	if code := e.do(http.MethodPut, "/v1/me/interests", aliceToken, map[string]any{}, nil); code != http.StatusBadRequest {
+		t.Fatalf("missing interests: status %d, want 400", code)
+	}
+	if code := e.do(http.MethodPut, "/v1/me/interests", aliceToken, map[string]any{"interests": []string{}, "x": 1}, nil); code != http.StatusBadRequest {
+		t.Fatalf("unknown field: status %d, want 400", code)
+	}
+
+	// Another user's interests are separate.
+	if me := getMe(bobToken); me.Interests != nil {
+		t.Fatalf("bob interests = %v, want none", *me.Interests)
+	}
+	if code, me := putInterests(); code != http.StatusOK || me.Interests != nil {
+		t.Fatalf("clear: status %d, me %+v", code, me)
+	}
+}
+
 func TestRecordStoryViews(t *testing.T) {
 	e := newEnv(t)
 	s1 := e.insertStory("one", time.Now(), "languages/go")
@@ -991,6 +1090,7 @@ func TestProfessionEndpointsRequireAuth(t *testing.T) {
 	}{
 		{http.MethodGet, "/v1/topics", nil},
 		{http.MethodPut, "/v1/me/professions", map[string]any{"professions": []string{}}},
+		{http.MethodPut, "/v1/me/interests", map[string]any{"interests": []string{}}},
 		{http.MethodPost, "/v1/stories/views", map[string]any{"ids": []int64{1}}},
 	} {
 		for _, token := range []string{"", "not-a-valid-token"} {

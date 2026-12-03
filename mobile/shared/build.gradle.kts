@@ -7,7 +7,9 @@ plugins {
 kotlin {
     androidLibrary {
         namespace = "dev.changeloom.shared"
-        compileSdk = 37
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
         minSdk = 26
         withHostTestBuilder {}
     }
