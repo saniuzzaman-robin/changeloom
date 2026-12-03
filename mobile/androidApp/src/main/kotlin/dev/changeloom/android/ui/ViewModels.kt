@@ -169,10 +169,17 @@ class TopicCatalog(private val api: ChangeloomApi) {
     suspend fun tree(): TopicTree = TopicTree(list().items)
 
     suspend fun professions(): List<Profession> = list().professions
+
+    suspend fun interests(): List<Profession> = list().interests
 }
 
-/** The picker's two steps: pick professions, then topics (the professions' areas come first). */
-enum class PickerStep { Professions, Topics }
+/** The picker's steps: pick professions, then interests, then topics (their areas come first). */
+enum class PickerStep { Professions, Interests, Topics }
+
+/** The most interests a user can pick; the server rejects more. */
+const val MAX_INTERESTS = 5
+
+private fun List<String>.toggled(slug: String): List<String> = if (slug in this) this - slug else this + slug
 
 @Immutable
 data class TopicPickerState(
@@ -189,12 +196,32 @@ data class TopicPickerState(
     val selectedProfessions: List<String> = emptyList(),
     /** The professions the server has saved. */
     val savedProfessions: List<String> = emptyList(),
+    val interests: List<Profession> = emptyList(),
+    /** Chosen interest slugs, in the order they were picked (at most [MAX_INTERESTS]). */
+    val selectedInterests: List<String> = emptyList(),
+    /** The interests the server has saved. */
+    val savedInterests: List<String> = emptyList(),
     /** Set after an edit (not onboarding) is saved; the screen closes and calls [TopicPickerViewModel.savedHandled]. */
     val saved: Boolean = false,
     val error: String? = null,
 ) {
     val dirty: Boolean
-        get() = selection != null && (selection.toFollowed() != followed || selectedProfessions != savedProfessions)
+        get() = selection != null &&
+            (selection.toFollowed() != followed || selectedProfessions != savedProfessions || selectedInterests != savedInterests)
+
+    /** Where onboarding starts: the first pick step that has something to pick, else the topics. */
+    val firstStep: PickerStep
+        get() = when {
+            professions.isNotEmpty() -> PickerStep.Professions
+            interests.isNotEmpty() -> PickerStep.Interests
+            else -> PickerStep.Topics
+        }
+
+    /** The step after [step], skipping pick steps with nothing to pick. */
+    fun stepAfter(step: PickerStep): PickerStep = when {
+        step == PickerStep.Professions && interests.isNotEmpty() -> PickerStep.Interests
+        else -> PickerStep.Topics
+    }
 }
 
 /**
@@ -232,15 +259,17 @@ class TopicPickerViewModel(
             if (_state.value.followed.isEmpty()) viewModelScope.launch { repo.refresh() }
             try {
                 val (loaded, me) = coroutineScope {
-                    val loaded = async { catalog.tree() to catalog.professions() }
+                    val loaded = async { Triple(catalog.tree(), catalog.professions(), catalog.interests()) }
                     val me = api.me()
                     // The account alone decides between the feed and onboarding; only the picker needs the catalog.
                     _state.update { if (it.followed.isEmpty()) it.copy(followed = me.topics) else it }
                     loaded.await() to me
                 }
-                val (tree, professions) = loaded
+                val (tree, professions, interests) = loaded
                 val known = professions.mapTo(mutableSetOf()) { it.slug }
                 val mine = me.professions.filter { it in known }
+                val knownInterests = interests.mapTo(mutableSetOf()) { it.slug }
+                val myInterests = me.interests.filter { it in knownInterests }
                 val selection = TopicSelection.fromFollowed(tree, me.topics)
                 val partial = tree.roots.map { it.slug }.filter { selection.stateOf(it) == CheckState.Partial }
                 val followed = selection.toFollowed()
@@ -254,9 +283,13 @@ class TopicPickerViewModel(
                         professions = professions,
                         selectedProfessions = mine,
                         savedProfessions = mine,
-                        // Onboarding starts with the professions; an edit goes straight to the topics.
-                        step = if (followed.isEmpty() && professions.isNotEmpty()) PickerStep.Professions else PickerStep.Topics,
-                    )
+                        interests = interests,
+                        selectedInterests = myInterests,
+                        savedInterests = myInterests,
+                    ).let { s ->
+                        // Onboarding starts with the picks; an edit goes straight to the topics.
+                        s.copy(step = if (followed.isEmpty()) s.firstStep else PickerStep.Topics)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -267,15 +300,19 @@ class TopicPickerViewModel(
         }
     }
 
-    fun toggleProfession(slug: String) = _state.update { s ->
-        val chosen = s.selectedProfessions
-        s.copy(
-            selectedProfessions = when {
-                slug in chosen -> chosen - slug
-                else -> chosen + slug
-            },
-            saved = false,
-        )
+    /** Toggles a profession (on the professions step) or an interest (on the interests step). */
+    fun togglePick(step: PickerStep, slug: String) = _state.update { s ->
+        when (step) {
+            PickerStep.Professions -> s.copy(selectedProfessions = s.selectedProfessions.toggled(slug), saved = false)
+            // At the limit only unpicking works; the screen shows the count.
+            PickerStep.Interests ->
+                if (slug in s.selectedInterests || s.selectedInterests.size < MAX_INTERESTS) {
+                    s.copy(selectedInterests = s.selectedInterests.toggled(slug), saved = false)
+                } else {
+                    s
+                }
+            PickerStep.Topics -> s
+        }
     }
 
     fun setStep(step: PickerStep) = _state.update { it.copy(step = step, query = "") }
@@ -295,7 +332,8 @@ class TopicPickerViewModel(
         s.copy(
             selection = s.selection?.let { TopicSelection.fromFollowed(it.tree, s.followed) },
             selectedProfessions = s.savedProfessions,
-            step = if (s.followed.isEmpty() && s.professions.isNotEmpty()) PickerStep.Professions else PickerStep.Topics,
+            selectedInterests = s.savedInterests,
+            step = if (s.followed.isEmpty()) s.firstStep else PickerStep.Topics,
             query = "",
             error = null,
         )
@@ -308,13 +346,18 @@ class TopicPickerViewModel(
         val slugs = selection.toFollowed()
         val onboarding = _state.value.followed.isEmpty()
         val professions = _state.value.selectedProfessions
+        val interests = _state.value.selectedInterests
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             try {
-                // Professions first: if the topics call then fails, a retry only repeats the idempotent writes.
+                // Picks first: if the topics call then fails, a retry only repeats the idempotent writes.
                 if (professions != _state.value.savedProfessions) {
                     api.putMyProfessions(professions)
                     _state.update { it.copy(savedProfessions = professions) }
+                }
+                if (interests != _state.value.savedInterests) {
+                    api.putMyInterests(interests)
+                    _state.update { it.copy(savedInterests = interests) }
                 }
                 api.putMyTopics(slugs)
                 cache.saveFollowed(slugs)

@@ -154,6 +154,10 @@ internal fun ProfileScreen(
         val byslug = pickerState.professions.associate { it.slug to it.name }
         pickerState.savedProfessions.mapNotNull { byslug[it] }
     }
+    val interestNames = remember(pickerState.interests, pickerState.savedInterests) {
+        val byslug = pickerState.interests.associate { it.slug to it.name }
+        pickerState.savedInterests.mapNotNull { byslug[it] }
+    }
     val photo = vm.photo.collectAsStateWithLifecycle().value
     val photoImage = remember(photo) { photo?.asImageBitmap() }
     LaunchedEffect(Unit) { vm.shown() }
@@ -164,6 +168,7 @@ internal fun ProfileScreen(
         state = state,
         followed = followed,
         professions = professionNames,
+        interests = interestNames,
         themeMode = mode,
         version = BuildConfig.VERSION_NAME,
         contentPadding = contentPadding,
@@ -172,6 +177,10 @@ internal fun ProfileScreen(
         onUnmute = vm::unmute,
         onEditProfessions = {
             picker.setStep(PickerStep.Professions)
+            onEditTopics()
+        },
+        onEditInterests = {
+            picker.setStep(PickerStep.Interests)
             onEditTopics()
         },
         onThemeMode = vm::setThemeMode,
@@ -230,6 +239,8 @@ internal fun ProfileContent(
     followed: List<String>,
     professions: List<String> = emptyList(),
     onEditProfessions: () -> Unit = {},
+    interests: List<String> = emptyList(),
+    onEditInterests: () -> Unit = {},
     onCountry: (String) -> Unit = {},
     onUnmute: (String) -> Unit = {},
     themeMode: ThemeMode,
@@ -292,6 +303,17 @@ internal fun ProfileContent(
                         Spacer(Modifier.height(4.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             professions.forEach { TopicChip(it) }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    if (interests.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Eyebrow(stringResource(R.string.interests_label), Modifier.weight(1f), heading = true)
+                            TextAction(stringResource(R.string.edit_interests), onEditInterests, icon = Icons.Rounded.Edit)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            interests.forEach { TopicChip(it) }
                         }
                         Spacer(Modifier.height(20.dp))
                     }

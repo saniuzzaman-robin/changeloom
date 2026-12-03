@@ -1,6 +1,7 @@
 package dev.changeloom.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Work
@@ -95,6 +97,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,7 +181,7 @@ fun TopicPickerScreen(mode: TopicPickerMode, onExit: () -> Unit, vm: TopicPicker
         state = state,
         mode = mode,
         onToggle = vm::toggle,
-        onToggleProfession = vm::toggleProfession,
+        onTogglePick = vm::togglePick,
         onStep = vm::setStep,
         onExpand = vm::toggleExpanded,
         onQueryChange = vm::setQuery,
@@ -196,7 +199,7 @@ internal fun TopicPickerContent(
     state: TopicPickerState,
     mode: TopicPickerMode,
     onToggle: (String) -> Unit,
-    onToggleProfession: (String) -> Unit,
+    onTogglePick: (PickerStep, String) -> Unit,
     onStep: (PickerStep) -> Unit,
     onExpand: (String) -> Unit,
     onQueryChange: (String) -> Unit,
@@ -209,39 +212,45 @@ internal fun TopicPickerContent(
     val c = ChangeloomTheme.colors
     val selection = state.selection
     val query = state.query.trim()
-    val professionStep = state.step == PickerStep.Professions && state.professions.isNotEmpty()
-    val suggested = remember(state.professions, state.selectedProfessions) { suggestedRoots(state.professions, state.selectedProfessions) }
+    // A pick step (professions or interests) shows its list; null means the topics step.
+    val pickStep = state.step.takeIf { it != PickerStep.Topics && state.pickList(it).items.isNotEmpty() }
+    val pick = pickStep?.let { state.pickList(it) }
+    val professionStep = pick != null
+    val suggested = remember(state.professions, state.interests, state.selectedProfessions, state.selectedInterests) {
+        suggestedRoots(state.professions + state.interests, state.selectedProfessions + state.selectedInterests)
+    }
     // Pinned from what is saved, not the live selection, so a card doesn't jump when tapped and can be re-ticked.
     val savedRoots = remember(selection?.tree, state.followed) { selection?.tree?.let { savedRoots(it, state.followed) }.orEmpty() }
     val rows = remember(selection?.tree, query, suggested, savedRoots) {
         selection?.tree?.let { topicRows(it, query, suggested, savedRoots) }.orEmpty()
     }
-    // Professions not launched yet are offered only to users who already picked them.
-    val offered = remember(state.professions, state.savedProfessions) {
-        state.professions.filter { it.launched || it.slug in state.savedProfessions }
+    // Entries not launched yet are offered only to users who already picked them.
+    val offered = remember(pick?.items, pick?.saved) {
+        pick?.items.orEmpty().filter { it.launched || it.slug in pick?.saved.orEmpty() }
     }
-    val professionList = remember(offered, query, state.savedProfessions) {
+    val professionList = remember(offered, query, pick?.saved) {
+        val saved = pick?.saved.orEmpty()
         offered
             .filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
-            .sortedByDescending { it.slug in state.savedProfessions } // stable: the rest keep catalog order
+            .sortedByDescending { it.slug in saved } // stable: the rest keep catalog order
     }
-    val moreComing = offered.size < state.professions.size
+    val moreComing = offered.size < (pick?.items?.size ?: 0)
     val headlineAreas = remember(selection?.tree) { selection?.tree?.let(::headlineAreas).orEmpty() }
     var headlinesNoteDismissed by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val staggered = rememberStaggered(listState)
     // The two steps share one list, so moving between them starts from the top.
-    LaunchedEffect(professionStep) { listState.scrollToItem(0) }
+    LaunchedEffect(pickStep) { listState.scrollToItem(0) }
 
     Box(Modifier.fillMaxSize().background(c.bg)) {
         GridBackground(Modifier.fillMaxWidth().height(360.dp))
         SpotlightGlow(Modifier.fillMaxWidth().height(420.dp))
         Column(Modifier.fillMaxSize().readableWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
-            PickerHeader(mode, professionStep, onExit)
+            PickerHeader(mode, pickStep, onExit)
             SearchField(
                 state.query,
                 onQueryChange,
-                placeholder = stringResource(if (professionStep) R.string.search_professions else R.string.search_topics),
+                placeholder = stringResource(pickStep?.let { pickText(it).search } ?: R.string.search_topics),
                 enabled = selection != null,
                 modifier = Modifier.padding(horizontal = Spacing.gutter).padding(top = 12.dp).enter(delayMillis = 240),
             )
@@ -263,32 +272,34 @@ internal fun TopicPickerContent(
                     selection == null -> if (state.loading) items(SKELETON_CARDS, key = { "skeleton-$it" }, contentType = { "skeleton" }) { SkeletonTopicCard() }
                     professionStep && professionList.isEmpty() -> item(key = "empty", contentType = "empty") {
                         EmptyState(
-                            title = stringResource(R.string.professions_empty_title),
-                            message = stringResource(R.string.professions_empty_body),
+                            title = stringResource(pickText(pickStep!!).emptyTitle),
+                            message = stringResource(pickText(pickStep).emptyBody),
                             art = { IconTile(Icons.Rounded.SearchOff) },
                         )
                     }
-                    professionStep -> {
-                        val sections = query.isEmpty() && professionList.any { it.slug in state.savedProfessions } &&
-                            professionList.any { it.slug !in state.savedProfessions }
+                    pickStep != null -> {
+                        val text = pickText(pickStep)
+                        val savedPicks = pick?.saved.orEmpty()
+                        val sections = query.isEmpty() && professionList.any { it.slug in savedPicks } &&
+                            professionList.any { it.slug !in savedPicks }
                         professionList.forEachIndexed { index, profession ->
-                            val saved = profession.slug in state.savedProfessions
-                            if (sections && index == 0) item(key = "your", contentType = SECTION_LABEL) { SectionLabel(stringResource(R.string.your_professions)) }
-                            if (sections && !saved && professionList[index - 1].slug in state.savedProfessions) {
-                                item(key = "all", contentType = SECTION_LABEL) { SectionLabel(stringResource(R.string.all_professions)) }
+                            val saved = profession.slug in savedPicks
+                            if (sections && index == 0) item(key = "your", contentType = SECTION_LABEL) { SectionLabel(stringResource(text.your)) }
+                            if (sections && !saved && professionList[index - 1].slug in savedPicks) {
+                                item(key = "all", contentType = SECTION_LABEL) { SectionLabel(stringResource(text.all)) }
                             }
                             item(key = profession.slug, contentType = "profession") {
                                 ProfessionCard(
                                     profession,
-                                    picked = profession.slug in state.selectedProfessions,
-                                    onClick = { onToggleProfession(profession.slug) },
+                                    picked = profession.slug in pick?.selected.orEmpty(),
+                                    onClick = { onTogglePick(pickStep, profession.slug) },
                                 )
                             }
                         }
                         if (query.isEmpty() && moreComing) {
                             item(key = "coming", contentType = "coming") {
                                 Text(
-                                    stringResource(R.string.professions_coming_soon),
+                                    stringResource(text.comingSoon),
                                     Modifier.padding(top = 4.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.fgSubtle,
@@ -345,10 +356,10 @@ internal fun TopicPickerContent(
                     }
                 }
             }
-            if (professionStep) {
-                ProfessionBar(state, onNext = { onStep(PickerStep.Topics) })
+            if (pickStep != null && pick != null) {
+                PickBar(state, pickStep, pick, onNext = { onStep(state.stepAfter(pickStep)) })
             } else {
-                PickerBar(mode, state, onSelectAll, onClear, onSave, onEditProfessions = { onStep(PickerStep.Professions) })
+                PickerBar(mode, state, onSelectAll, onClear, onSave, onEditPicks = { onStep(state.firstStep) })
             }
         }
     }
@@ -357,7 +368,7 @@ internal fun TopicPickerContent(
 @Composable
 private fun PickerHeader(
     mode: TopicPickerMode,
-    professionStep: Boolean,
+    pickStep: PickerStep?,
     onExit: () -> Unit,
 ) {
     val c = ChangeloomTheme.colors
@@ -384,16 +395,16 @@ private fun PickerHeader(
         }
         Spacer(Modifier.height(4.dp))
         val eyebrow = when {
-            professionStep -> R.string.professions_eyebrow
+            pickStep != null -> pickText(pickStep).eyebrow
             onboarding -> R.string.topics_onboarding_eyebrow
             else -> R.string.topics_edit_eyebrow
         }
         Eyebrow(stringResource(eyebrow), Modifier.enter(delayMillis = 0), color = c.primaryText)
         Spacer(Modifier.height(4.dp))
         Column(Modifier.enter(delayMillis = 80).semantics(mergeDescendants = true) { heading() }) {
-            if (professionStep) {
-                Text(stringResource(R.string.professions_title_1), style = MaterialTheme.typography.headlineMedium, color = c.fg)
-                GradientText(stringResource(R.string.professions_title_2), style = MaterialTheme.typography.headlineMedium)
+            if (pickStep != null) {
+                Text(stringResource(pickText(pickStep).title1), style = MaterialTheme.typography.headlineMedium, color = c.fg)
+                GradientText(stringResource(pickText(pickStep).title2), style = MaterialTheme.typography.headlineMedium)
             } else if (onboarding) {
                 Text(stringResource(R.string.topics_onboarding_title_1), style = MaterialTheme.typography.headlineMedium, color = c.fg)
                 GradientText(stringResource(R.string.topics_onboarding_title_2), style = MaterialTheme.typography.headlineMedium)
@@ -404,7 +415,7 @@ private fun PickerHeader(
         Spacer(Modifier.height(4.dp))
         Text(
             when {
-                professionStep -> stringResource(R.string.professions_body)
+                pickStep != null -> stringResource(pickText(pickStep).body)
                 onboarding -> stringResource(R.string.topics_onboarding_body)
                 else -> stringResource(R.string.topics_edit_body)
             },
@@ -512,11 +523,11 @@ private fun ProfessionCard(profession: Profession, picked: Boolean, onClick: () 
     }
 }
 
-/** Footer of the profession step: how many are chosen and the way on (professions are optional). */
+/** Footer of a pick step: how many are chosen and the way on (picks are optional). */
 @Composable
-private fun ProfessionBar(state: TopicPickerState, onNext: () -> Unit) {
+private fun PickBar(state: TopicPickerState, step: PickerStep, pick: PickList, onNext: () -> Unit) {
     val c = ChangeloomTheme.colors
-    val count = state.selectedProfessions.size
+    val count = pick.selected.size
     Column(
         Modifier
             .fillMaxWidth()
@@ -526,7 +537,7 @@ private fun ProfessionBar(state: TopicPickerState, onNext: () -> Unit) {
             .padding(horizontal = Spacing.gutter, vertical = 8.dp),
     ) {
         Eyebrow(
-            stringResource(R.string.professions_selected, count),
+            if (step == PickerStep.Interests) stringResource(R.string.interests_selected, count, MAX_INTERESTS) else stringResource(R.string.professions_selected, count),
             color = if (count > 0) c.primaryText else c.fgSubtle,
         )
         Spacer(Modifier.height(8.dp))
@@ -699,7 +710,7 @@ private fun PickerBar(
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
     onSave: () -> Unit,
-    onEditProfessions: () -> Unit,
+    onEditPicks: () -> Unit,
 ) {
     val c = ChangeloomTheme.colors
     val selection = state.selection
@@ -718,8 +729,8 @@ private fun PickerBar(
             TextAction(stringResource(R.string.select_all), onSelectAll, enabled = editable)
             TextAction(stringResource(R.string.clear), onClear, enabled = editable && selection?.isEmpty == false)
             Spacer(Modifier.weight(1f))
-            if (state.professions.isNotEmpty()) {
-                TextAction(stringResource(R.string.back_to_professions), onEditProfessions, enabled = editable, icon = Icons.Rounded.Edit)
+            if (state.firstStep != PickerStep.Topics) {
+                TextAction(stringResource(R.string.back_to_picks), onEditPicks, enabled = editable, icon = Icons.Rounded.Edit)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -745,6 +756,43 @@ private fun topicIcon(slug: String): ImageVector = when (slug.substringBefore('/
     "devtools" -> Icons.Rounded.Build
     else -> Icons.Rounded.Tag
 }
+
+/** The list one pick step shows: its entries, what is chosen now and what the server has saved. */
+@Immutable
+private class PickList(val items: List<Profession>, val selected: List<String>, val saved: List<String>)
+
+private fun TopicPickerState.pickList(step: PickerStep): PickList = when (step) {
+    PickerStep.Professions -> PickList(professions, selectedProfessions, savedProfessions)
+    PickerStep.Interests -> PickList(interests, selectedInterests, savedInterests)
+    PickerStep.Topics -> PickList(emptyList(), emptyList(), emptyList())
+}
+
+/** The strings of one pick step. */
+private class PickText(
+    @StringRes val search: Int,
+    @StringRes val eyebrow: Int,
+    @StringRes val title1: Int,
+    @StringRes val title2: Int,
+    @StringRes val body: Int,
+    @StringRes val emptyTitle: Int,
+    @StringRes val emptyBody: Int,
+    @StringRes val comingSoon: Int,
+    @StringRes val your: Int,
+    @StringRes val all: Int,
+)
+
+private val professionText = PickText(
+    R.string.search_professions, R.string.professions_eyebrow, R.string.professions_title_1, R.string.professions_title_2,
+    R.string.professions_body, R.string.professions_empty_title, R.string.professions_empty_body, R.string.professions_coming_soon,
+    R.string.your_professions, R.string.all_professions,
+)
+private val interestText = PickText(
+    R.string.search_interests, R.string.interests_eyebrow, R.string.interests_title_1, R.string.interests_title_2,
+    R.string.interests_body, R.string.interests_empty_title, R.string.interests_empty_body, R.string.interests_coming_soon,
+    R.string.your_interests, R.string.all_interests,
+)
+
+private fun pickText(step: PickerStep): PickText = if (step == PickerStep.Interests) interestText else professionText
 
 private fun professionIcon(slug: String): ImageVector = when (slug) {
     "software-engineer" -> Icons.Rounded.Code
@@ -780,6 +828,7 @@ private fun professionIcon(slug: String): ImageVector = when (slug) {
     "sports-fan" -> Icons.Rounded.SportsSoccer
     "world-affairs" -> Icons.Rounded.Public
     "tech-enthusiast" -> Icons.Rounded.AutoAwesome
+    "car-enthusiast" -> Icons.Rounded.DirectionsCar
     else -> Icons.Rounded.Work
 }
 
@@ -811,7 +860,7 @@ private fun previewState(followed: List<String>, saved: List<String> = emptyList
 
 @Composable
 private fun PickerPreview(state: TopicPickerState, mode: TopicPickerMode) = TopicPickerContent(
-    state, mode, onToggle = {}, onToggleProfession = {}, onStep = {}, onExpand = {}, onQueryChange = {}, onSelectAll = {}, onClear = {}, onSave = {}, onRetry = {}, onExit = {},
+    state, mode, onToggle = {}, onTogglePick = { _, _ -> }, onStep = {}, onExpand = {}, onQueryChange = {}, onSelectAll = {}, onClear = {}, onSave = {}, onRetry = {}, onExit = {},
 )
 
 @Preview(name = "Onboarding, dark", heightDp = 900)
