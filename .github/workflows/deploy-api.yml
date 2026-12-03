@@ -1,24 +1,22 @@
 name: Deploy api
 
-# Staging: after CI passes on the staging branch, build the image once, migrate, deploy it with no
-# traffic, smoke-test /ready, then shift traffic.
 # Prod: after CI passes on main (a staging -> main merge), build the image from that commit, push it to
 # GHCR and (while CLOUD_RUN_DEPLOY=true in deploy/prod.env) the prod registry, migrate, deploy,
 # smoke-test and promote on Cloud Run the same way, then deploy it to the VPS over SSH
 # (deploy/vps/deploy.sh). The production environment's reviewers approve it. To redeploy or roll back
-# an image that already ran in staging, run this workflow by hand with it (printed in the staging
-# run's summary): it copies that exact digest to the prod registries instead of rebuilding.
+# an image, run this workflow by hand with its Artifact Registry digest: it copies that exact digest to
+# the prod registries instead of rebuilding.
 # Setup (WIF, service accounts, GitHub environments): deploy/README.md, Continuous deployment; the
 # VPS secrets: deploy/README.md, section VPS.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [staging, main]
+    branches: [main]
   workflow_dispatch:
     inputs:
       image:
-        description: Staging image to promote to prod (<region>-docker.pkg.dev/<project>/<repo>/api@sha256:...)
+        description: Image to redeploy to prod (<region>-docker.pkg.dev/<project>/<repo>/api@sha256:...)
         required: true
 
 permissions:
@@ -31,62 +29,6 @@ env:
 
 # Third-party actions are pinned by commit SHA (Dependabot keeps them current).
 jobs:
-  staging:
-    # Only pushes to this repo's staging branch; never a PR's CI run.
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.head_branch == 'staging' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: staging
-    concurrency:
-      group: deploy-api-staging
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-      - name: Load deploy settings
-        run: |
-          set -a; source deploy/staging.env; set +a
-          for key in GCP_PROJECT GCP_REGION ARTIFACT_REPO MIGRATE_DATABASE_URL_SECRET MIGRATE_DATABASE_URL_SECRET_VERSION; do
-            [[ -n ${!key:-} ]] || { echo "Set $key in deploy/staging.env."; exit 1; }
-            echo "$key=${!key}" >> "$GITHUB_ENV"
-          done
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
-          service_account: ${{ vars.DEPLOYER_SA }}
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-      - name: Build and push the image
-        run: |
-          gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet
-          image="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT/$ARTIFACT_REPO/api"
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA_HEAD" -t "$image:$GITHUB_SHA_HEAD" backend
-          docker push "$image:$GITHUB_SHA_HEAD"
-          ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA_HEAD")"
-          echo "IMAGE=$ref" >> "$GITHUB_ENV"
-        env:
-          GITHUB_SHA_HEAD: ${{ github.event.workflow_run.head_sha }}
-      - name: Migrate the database
-        run: |
-          url="$(gcloud secrets versions access "$MIGRATE_DATABASE_URL_SECRET_VERSION" --secret "$MIGRATE_DATABASE_URL_SECRET" --project "$GCP_PROJECT")"
-          echo "::add-mask::$url"
-          GOOSE_DRIVER=postgres GOOSE_DBSTRING="$url" docker run --rm -e GOOSE_DRIVER -e GOOSE_DBSTRING \
-            "$IMAGE" /app/goose -dir /app/migrations up
-      - run: deploy/deploy-api.sh staging --image "$IMAGE"
-      - run: deploy/promote-api.sh staging
-      - name: Summary
-        run: |
-          {
-            echo "Deployed to staging: \`$IMAGE\`"
-            echo
-            echo "To release it to prod, run this workflow with that image."
-          } >> "$GITHUB_STEP_SUMMARY"
-
   prod:
     # By hand, or only pushes to this repo's main; never a PR's CI run.
     if: >-
