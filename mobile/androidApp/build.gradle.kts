@@ -81,7 +81,9 @@ fun ExtensionAware.crashlyticsMappingUpload(enabled: Boolean) {
 
 android {
     namespace = "dev.changeloom.android"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "dev.changeloom.android"
