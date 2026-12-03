@@ -968,6 +968,9 @@ func TestTopicsListInterestsApart(t *testing.T) {
 func TestPutMyInterests(t *testing.T) {
 	e := newEnv(t)
 	putInterests := func(slugs ...string) (int, httpapi.Me) {
+		if slugs == nil {
+			slugs = []string{} // an empty list, not JSON null (which the api rejects as missing)
+		}
 		var me httpapi.Me
 		code := e.do(http.MethodPut, "/v1/me/interests", aliceToken, map[string]any{"interests": slugs}, &me)
 		return code, me
