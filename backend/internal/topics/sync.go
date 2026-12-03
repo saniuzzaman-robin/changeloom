@@ -28,6 +28,8 @@ type Profession struct {
 	Name        string   `yaml:"name"`
 	Description string   `yaml:"description"`
 	Topics      []string `yaml:"topics"`
+	// Kind is "profession" (the default) or "interest".
+	Kind string `yaml:"kind"`
 }
 
 // Seed is the decoded seed file: professions and the topic tree.
@@ -58,6 +60,9 @@ func Parse(data []byte) (Seed, error) {
 			return Seed{}, fmt.Errorf("invalid topics yaml: duplicate profession slug %q", p.Slug)
 		}
 		seen[p.Slug] = true
+		if p.Kind != "" && p.Kind != "profession" && p.Kind != "interest" {
+			return Seed{}, fmt.Errorf("invalid topics yaml: profession %q has kind %q, want profession or interest", p.Slug, p.Kind)
+		}
 		for _, t := range p.Topics {
 			if !roots[t] {
 				return Seed{}, fmt.Errorf("invalid topics yaml: profession %q lists %q, which is not a root topic", p.Slug, t)
@@ -110,11 +115,16 @@ func Sync(ctx context.Context, pool *pgxpool.Pool, data []byte) (int, error) {
 
 func upsertProfessions(ctx context.Context, q *db.Queries, professions []Profession) error {
 	for i, p := range professions {
+		kind := p.Kind
+		if kind == "" {
+			kind = "profession"
+		}
 		id, err := q.UpsertProfession(ctx, db.UpsertProfessionParams{
 			Slug:        p.Slug,
 			Name:        p.Name,
 			Description: p.Description,
 			Position:    int16(i),
+			Kind:        kind,
 		})
 		if err != nil {
 			return fmt.Errorf("upsert profession %q: %w", p.Slug, err)

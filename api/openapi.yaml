@@ -63,6 +63,10 @@ paths:
                     type: array
                     description: Professions, in display order.
                     items: {$ref: "#/components/schemas/Profession"}
+                  interests:
+                    type: array
+                    description: Interests (what a user likes to read about), in display order. Absent means none.
+                    items: {$ref: "#/components/schemas/Profession"}
         "304":
           description: The catalog matches the If-None-Match ETag.
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -183,6 +187,34 @@ paths:
                   type: array
                   description: Profession slugs.
                   maxItems: 3
+                  items: {type: string}
+      responses:
+        "200":
+          description: The updated user.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /v1/me/interests:
+    put:
+      operationId: putMyInterests
+      summary: Replace the user's interests.
+      description: >
+        Interests only suggest topics at onboarding, like professions. Only interests are replaced;
+        professions are untouched. A slug that is not an interest is rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [interests]
+              properties:
+                interests:
+                  type: array
+                  description: Interest slugs.
+                  maxItems: 5
                   items: {type: string}
       responses:
         "200":
@@ -646,6 +678,10 @@ components:
           description: >
             False for professions not yet offered at onboarding. They stay valid for users who already
             picked them. Absent means true.
+        kind:
+          type: string
+          enum: [profession, interest]
+          description: The same shape serves both lists; absent means profession.
     Me:
       type: object
       required: [id, topics, professions, stats]
@@ -663,6 +699,10 @@ components:
         country:
           type: string
           description: ISO 3166-1 alpha-2 country the user chose; absent until set.
+        interests:
+          type: array
+          description: Interest slugs. Absent means none.
+          items: {type: string}
         muted_topics:
           type: array
           description: Muted topic slugs. Absent means none.

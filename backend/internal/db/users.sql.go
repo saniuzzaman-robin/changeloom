@@ -21,11 +21,17 @@ func (q *Queries) DeleteUser(ctx context.Context, id int64) error {
 }
 
 const deleteUserProfessions = `-- name: DeleteUserProfessions :exec
-DELETE FROM user_professions WHERE user_id = $1
+DELETE FROM user_professions up USING professions p
+WHERE up.user_id = $1 AND p.id = up.profession_id AND p.kind = $2
 `
 
-func (q *Queries) DeleteUserProfessions(ctx context.Context, userID int64) error {
-	_, err := q.db.Exec(ctx, deleteUserProfessions, userID)
+type DeleteUserProfessionsParams struct {
+	UserID int64
+	Kind   string
+}
+
+func (q *Queries) DeleteUserProfessions(ctx context.Context, arg DeleteUserProfessionsParams) error {
+	_, err := q.db.Exec(ctx, deleteUserProfessions, arg.UserID, arg.Kind)
 	return err
 }
 
@@ -83,8 +89,12 @@ SELECT u.country,
     )::text[] AS topics,
     ARRAY(
         SELECT p.slug FROM user_professions up JOIN professions p ON p.id = up.profession_id
-        WHERE up.user_id = u.id ORDER BY p.position, p.slug
+        WHERE up.user_id = u.id AND p.kind = 'profession' ORDER BY p.position, p.slug
     )::text[] AS professions,
+    ARRAY(
+        SELECT p.slug FROM user_professions up JOIN professions p ON p.id = up.profession_id
+        WHERE up.user_id = u.id AND p.kind = 'interest' ORDER BY p.position, p.slug
+    )::text[] AS interests,
     ARRAY(
         SELECT t.slug FROM user_topic_mutes um JOIN topics t ON t.id = um.topic_id
         WHERE um.user_id = u.id ORDER BY t.slug
@@ -99,6 +109,7 @@ type GetMeRow struct {
 	Country     *string
 	Topics      []string
 	Professions []string
+	Interests   []string
 	MutedTopics []string
 	Saved       int64
 	Read        int64
@@ -112,6 +123,7 @@ func (q *Queries) GetMe(ctx context.Context, userID int64) (GetMeRow, error) {
 		&i.Country,
 		&i.Topics,
 		&i.Professions,
+		&i.Interests,
 		&i.MutedTopics,
 		&i.Saved,
 		&i.Read,

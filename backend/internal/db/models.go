@@ -35,6 +35,7 @@ type Profession struct {
 	Position    int16
 	UpdatedAt   time.Time
 	Launched    bool
+	Kind        string
 }
 
 type ProfessionTopic struct {

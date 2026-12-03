@@ -14,6 +14,24 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for ProfessionKind.
+const (
+	ProfessionKindInterest   ProfessionKind = "interest"
+	ProfessionKindProfession ProfessionKind = "profession"
+)
+
+// Valid indicates whether the value is a known member of the ProfessionKind enum.
+func (e ProfessionKind) Valid() bool {
+	switch e {
+	case ProfessionKindInterest:
+		return true
+	case ProfessionKindProfession:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Severity.
 const (
 	Critical Severity = "critical"
@@ -247,6 +265,9 @@ type Me struct {
 	Email   *string `json:"email,omitempty"`
 	Id      int64   `json:"id"`
 
+	// Interests Interest slugs. Absent means none.
+	Interests *[]string `json:"interests,omitempty"`
+
 	// MutedTopics Muted topic slugs. Absent means none.
 	MutedTopics *[]string `json:"muted_topics,omitempty"`
 
@@ -271,6 +292,9 @@ type MeStats struct {
 type Profession struct {
 	Description string `json:"description"`
 
+	// Kind The same shape serves both lists; absent means profession.
+	Kind *ProfessionKind `json:"kind,omitempty"`
+
 	// Launched False for professions not yet offered at onboarding. They stay valid for users who already picked them. Absent means true.
 	Launched *bool `json:"launched,omitempty"`
 
@@ -283,6 +307,9 @@ type Profession struct {
 	// Topics Root topic slugs (areas), in display order.
 	Topics []string `json:"topics"`
 }
+
+// ProfessionKind The same shape serves both lists; absent means profession.
+type ProfessionKind string
 
 // Severity defines model for Severity.
 type Severity string
@@ -512,6 +539,12 @@ type PutMyDeviceJSONBody struct {
 // PutMyDeviceJSONBodyPlatform defines parameters for PutMyDevice.
 type PutMyDeviceJSONBodyPlatform string
 
+// PutMyInterestsJSONBody defines parameters for PutMyInterests.
+type PutMyInterestsJSONBody struct {
+	// Interests Interest slugs.
+	Interests []string `json:"interests"`
+}
+
 // PutMyMutedTopicsJSONBody defines parameters for PutMyMutedTopics.
 type PutMyMutedTopicsJSONBody struct {
 	// Topics Topic slugs to mute.
@@ -577,6 +610,9 @@ type PutMyCountryJSONRequestBody PutMyCountryJSONBody
 // PutMyDeviceJSONRequestBody defines body for PutMyDevice for application/json ContentType.
 type PutMyDeviceJSONRequestBody PutMyDeviceJSONBody
 
+// PutMyInterestsJSONRequestBody defines body for PutMyInterests for application/json ContentType.
+type PutMyInterestsJSONRequestBody PutMyInterestsJSONBody
+
 // PutMyMutedTopicsJSONRequestBody defines body for PutMyMutedTopics for application/json ContentType.
 type PutMyMutedTopicsJSONRequestBody PutMyMutedTopicsJSONBody
 
@@ -627,6 +663,9 @@ type ServerInterface interface {
 	// PutMyDevice Register (or refresh) a push notification token for this device.
 	// (PUT /v1/me/devices)
 	PutMyDevice(w http.ResponseWriter, r *http.Request)
+	// PutMyInterests Replace the user's interests.
+	// (PUT /v1/me/interests)
+	PutMyInterests(w http.ResponseWriter, r *http.Request)
 	// PutMyMutedTopics Replace the set of muted topics.
 	// (PUT /v1/me/muted-topics)
 	PutMyMutedTopics(w http.ResponseWriter, r *http.Request)
@@ -891,6 +930,20 @@ func (siw *ServerInterfaceWrapper) PutMyDevice(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutMyDevice(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMyInterests operation middleware
+func (siw *ServerInterfaceWrapper) PutMyInterests(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMyInterests(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1520,6 +1573,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/topic-suggestions", wrapper.ListMyTopicSuggestions)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/muted-topics", wrapper.PutMyMutedTopics)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/professions", wrapper.PutMyProfessions)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/interests", wrapper.PutMyInterests)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/country", wrapper.PutMyCountry)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices", wrapper.DeleteMyDevice)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices", wrapper.PutMyDevice)

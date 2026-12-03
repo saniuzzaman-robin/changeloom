@@ -20,16 +20,21 @@ func (q *Queries) DeleteProfessionTopics(ctx context.Context, professionID int64
 }
 
 const getProfessionIDsBySlugs = `-- name: GetProfessionIDsBySlugs :many
-SELECT id, slug FROM professions WHERE slug = ANY($1::text[])
+SELECT id, slug FROM professions WHERE slug = ANY($1::text[]) AND kind = $2
 `
+
+type GetProfessionIDsBySlugsParams struct {
+	Slugs []string
+	Kind  string
+}
 
 type GetProfessionIDsBySlugsRow struct {
 	ID   int64
 	Slug string
 }
 
-func (q *Queries) GetProfessionIDsBySlugs(ctx context.Context, slugs []string) ([]GetProfessionIDsBySlugsRow, error) {
-	rows, err := q.db.Query(ctx, getProfessionIDsBySlugs, slugs)
+func (q *Queries) GetProfessionIDsBySlugs(ctx context.Context, arg GetProfessionIDsBySlugsParams) ([]GetProfessionIDsBySlugsRow, error) {
+	rows, err := q.db.Query(ctx, getProfessionIDsBySlugs, arg.Slugs, arg.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +134,7 @@ func (q *Queries) ListFollowedTopics(ctx context.Context) ([]ListFollowedTopicsR
 }
 
 const listProfessions = `-- name: ListProfessions :many
-SELECT p.slug, p.name, p.description, p.launched,
+SELECT p.slug, p.name, p.description, p.launched, p.kind,
     COALESCE(
         array_agg(t.slug ORDER BY pt.position, t.slug) FILTER (WHERE t.id IS NOT NULL),
         '{}'
@@ -146,6 +151,7 @@ type ListProfessionsRow struct {
 	Name        string
 	Description string
 	Launched    bool
+	Kind        string
 	Topics      []string
 }
 
@@ -163,6 +169,7 @@ func (q *Queries) ListProfessions(ctx context.Context) ([]ListProfessionsRow, er
 			&i.Name,
 			&i.Description,
 			&i.Launched,
+			&i.Kind,
 			&i.Topics,
 		); err != nil {
 			return nil, err
@@ -374,10 +381,10 @@ func (q *Queries) ListTopics(ctx context.Context) ([]ListTopicsRow, error) {
 }
 
 const upsertProfession = `-- name: UpsertProfession :one
-INSERT INTO professions (slug, name, description, position)
-VALUES ($1, $2, $3, $4)
+INSERT INTO professions (slug, name, description, position, kind)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (slug) DO UPDATE
-SET name = EXCLUDED.name, description = EXCLUDED.description, position = EXCLUDED.position, updated_at = now()
+SET name = EXCLUDED.name, description = EXCLUDED.description, position = EXCLUDED.position, kind = EXCLUDED.kind, updated_at = now()
 RETURNING id
 `
 
@@ -386,6 +393,7 @@ type UpsertProfessionParams struct {
 	Name        string
 	Description string
 	Position    int16
+	Kind        string
 }
 
 func (q *Queries) UpsertProfession(ctx context.Context, arg UpsertProfessionParams) (int64, error) {
@@ -394,6 +402,7 @@ func (q *Queries) UpsertProfession(ctx context.Context, arg UpsertProfessionPara
 		arg.Name,
 		arg.Description,
 		arg.Position,
+		arg.Kind,
 	)
 	var id int64
 	err := row.Scan(&id)

@@ -70,14 +70,24 @@ func (s *Server) ListTopics(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "list professions", err)
 		return
 	}
-	professions := make([]Profession, len(profRows))
-	for i, p := range profRows {
-		professions[i] = Profession{Slug: p.Slug, Name: p.Name, Description: p.Description, Topics: p.Topics, Launched: &p.Launched}
+	// Professions and interests share a table and a shape; they are listed apart so released apps, which
+	// only know professions, never offer an interest.
+	professions := []Profession{}
+	interests := []Profession{}
+	for _, p := range profRows {
+		kind := ProfessionKind(p.Kind)
+		item := Profession{Slug: p.Slug, Name: p.Name, Description: p.Description, Topics: p.Topics, Launched: &p.Launched, Kind: &kind}
+		if kind == ProfessionKindInterest {
+			interests = append(interests, item)
+		} else {
+			professions = append(professions, item)
+		}
 	}
 	body, err := json.Marshal(struct {
 		Items       []Topic      `json:"items"`
 		Professions []Profession `json:"professions"`
-	}{items, professions})
+		Interests   []Profession `json:"interests"`
+	}{items, professions, interests})
 	if err != nil {
 		internalError(w, r, "encode topics", err)
 		return
@@ -269,29 +279,62 @@ func topicIDs(ctx context.Context, q *db.Queries, slugs []string) (ids []int64, 
 	return ids, unknown, nil
 }
 
-// PutMyProfessions replaces the user's professions.
-func (s *Server) PutMyProfessions(w http.ResponseWriter, r *http.Request) {
-	user := mustUser(r)
+// maxInterests bounds the interests a user can pick.
+const maxInterests = 5
 
+// PutMyProfessions replaces the user's professions. Interests are left as they are.
+func (s *Server) PutMyProfessions(w http.ResponseWriter, r *http.Request) {
 	var body PutMyProfessionsJSONRequestBody
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body: "+err.Error())
+	if !decodeBody(w, r, &body) {
 		return
 	}
 	if body.Professions == nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "professions is required")
 		return
 	}
-	slugs := slices.Compact(slices.Sorted(slices.Values(body.Professions)))
+	s.replacePicks(w, r, "profession", "professions", body.Professions)
+}
+
+// PutMyInterests replaces the user's interests. Professions are left as they are.
+func (s *Server) PutMyInterests(w http.ResponseWriter, r *http.Request) {
+	var body PutMyInterestsJSONRequestBody
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Interests == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "interests is required")
+		return
+	}
+	if len(body.Interests) > maxInterests {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("at most %d interests", maxInterests))
+		return
+	}
+	s.replacePicks(w, r, "interest", "interests", body.Interests)
+}
+
+// decodeBody reads a size-bounded JSON body into v, answering 400 itself when it is invalid.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// replacePicks replaces the user's picks of one kind ("profession" or "interest") with slugs, in one
+// transaction. A slug that does not exist with that kind is rejected as unknown_<field>.
+func (s *Server) replacePicks(w http.ResponseWriter, r *http.Request, kind, field string, picked []string) {
+	user := mustUser(r)
+	slugs := slices.Compact(slices.Sorted(slices.Values(picked)))
 
 	var unknown []string
 	err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		found, err := q.GetProfessionIDsBySlugs(r.Context(), slugs)
+		found, err := q.GetProfessionIDsBySlugs(r.Context(), db.GetProfessionIDsBySlugsParams{Slugs: slugs, Kind: kind})
 		if err != nil {
-			return fmt.Errorf("look up professions: %w", err)
+			return fmt.Errorf("look up %s: %w", field, err)
 		}
 		ids := make([]int64, 0, len(found))
 		known := make(map[string]bool, len(found))
@@ -307,20 +350,20 @@ func (s *Server) PutMyProfessions(w http.ResponseWriter, r *http.Request) {
 		if len(unknown) > 0 {
 			return nil
 		}
-		if err := q.DeleteUserProfessions(r.Context(), user.ID); err != nil {
-			return fmt.Errorf("clear user professions: %w", err)
+		if err := q.DeleteUserProfessions(r.Context(), db.DeleteUserProfessionsParams{UserID: user.ID, Kind: kind}); err != nil {
+			return fmt.Errorf("clear user %s: %w", field, err)
 		}
 		if err := q.InsertUserProfessions(r.Context(), db.InsertUserProfessionsParams{UserID: user.ID, ProfessionIds: ids}); err != nil {
-			return fmt.Errorf("insert user professions: %w", err)
+			return fmt.Errorf("insert user %s: %w", field, err)
 		}
 		return nil
 	})
 	if err != nil {
-		internalError(w, r, "put my professions", err)
+		internalError(w, r, "put my "+field, err)
 		return
 	}
 	if len(unknown) > 0 {
-		writeError(w, http.StatusBadRequest, "unknown_professions", "unknown profession slugs: "+strings.Join(unknown, ", "))
+		writeError(w, http.StatusBadRequest, "unknown_"+field, "unknown "+kind+" slugs: "+strings.Join(unknown, ", "))
 		return
 	}
 	s.writeMe(w, r, user)
@@ -361,6 +404,10 @@ func (s *Server) writeMe(w http.ResponseWriter, r *http.Request, user auth.User)
 		Professions: row.Professions,
 		Country:     row.Country,
 		Stats:       MeStats{Saved: row.Saved, Read: row.Read},
+	}
+	// Absent means none: most users have no interests yet.
+	if len(row.Interests) > 0 {
+		me.Interests = &row.Interests
 	}
 	// Absent means none: most users mute nothing.
 	if len(row.MutedTopics) > 0 {
