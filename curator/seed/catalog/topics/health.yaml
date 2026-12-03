@@ -45,7 +45,6 @@
     - {slug: medical-specialties/dermatology, name: "Dermatology"}
     - {slug: medical-specialties/obgyn, name: "Obstetrics & Gynecology"}
     - {slug: medical-specialties/orthopedics, name: "Orthopedics"}
-    - {slug: medical-specialties/anesthesiology, name: "Anesthesiology", priority: 3}
     - {slug: medical-specialties/family-medicine, name: "Family Medicine"}
 - slug: medical-research
   name: "Medical Research"

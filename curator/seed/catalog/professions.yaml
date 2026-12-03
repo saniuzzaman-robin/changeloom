@@ -1,7 +1,9 @@
-# Professions, in display order. topics: root topic slugs (areas) in display order. Every root
-# topic must belong to at least one profession.
+# Professions and interests, in display order. kind: profession (default) is what a user does for work;
+# kind: interest is what they like to read about (the API lists them apart; users pick up to 5 interests).
+# topics: root topic slugs (areas) in display order. Every root topic must belong to at least one entry.
 # launch: offered at onboarding, and its topics are fetched without demand. The others stay valid
-# for users who already picked them; their topics are fetched only on demand. At least one must launch.
+# for users who already picked them; their topics are fetched only on demand. At least one profession
+# must launch, and so must one interest once any exists.
 - slug: software-engineer
   name: "Software Engineer"
   description: "Building and running software."
@@ -20,50 +22,87 @@
 - slug: cybersecurity
   name: "Cybersecurity Professional"
   description: "Defending systems and responding to threats."
-  topics: [security, appsec, threat-intel, devops-cloud, compliance-privacy]
+  topics: [security, appsec, threat-intel, devops-cloud]
   launch: true
 - slug: it-devops
   name: "IT & DevOps Engineer"
   description: "Operating infrastructure, networks and platforms."
   topics: [devops-cloud, sysadmin, networking, observability, security, databases]
   launch: true
-- slug: product-manager
-  name: "Product Manager"
-  description: "Deciding what to build and measuring whether it works."
-  topics: [product-craft, product-analytics, ux-design, ai-ml, startups]
-  launch: true
-- slug: ux-designer
-  name: "UX & Product Designer"
-  description: "Designing interfaces, systems and research."
-  topics: [ux-design, design-tools, frontend, accessibility, product-craft]
-  launch: true
-- slug: game-developer
-  name: "Game Developer"
-  description: "Building games, engines and tools."
-  topics: [game-engines, game-programming, game-art, game-industry, languages]
-  launch: true
 - slug: doctor
   name: "Doctor"
   description: "Clinical medicine, guidelines and drug news."
   topics: [clinical-guidelines, drug-approvals-safety, medical-specialties, medical-research, health-policy, medtech]
   launch: true
-- slug: teacher
-  name: "Teacher"
-  description: "Teaching practice, curriculum and school policy."
-  topics: [teaching-practice, curriculum-subjects, edtech, education-policy, student-wellbeing]
+- slug: tech-enthusiast
+  name: "Tech & Gadgets"
+  description: "Gadgets, big tech and consumer technology."
+  kind: interest
+  topics: [tech-news, gadgets, deals, big-tech, consumer-ai, internet-culture, startups]
   launch: true
-- slug: world-affairs
-  name: "World Affairs Follower"
-  description: "Geopolitics, elections and global news."
-  topics: [world-politics, us-politics, europe-politics, asia-politics, middle-east, conflicts, diplomacy, global-economy]
+- slug: gamer
+  name: "Gaming"
+  description: "Releases, consoles, PC and esports."
+  kind: interest
+  topics: [gaming]
+  launch: true
+- slug: entertainment-fan
+  name: "Movies, TV & Anime"
+  description: "Films, series, streaming, anime and books."
+  kind: interest
+  topics: [movies-tv, anime-comics, pop-culture]
+  launch: true
+- slug: music-fan
+  name: "Music"
+  description: "New music, tours and artists."
+  kind: interest
+  topics: [music]
   launch: true
 - slug: sports-fan
-  name: "Sports Fan"
+  name: "Sports"
   description: "Leagues, tournaments and athletes."
+  kind: interest
   topics: [football-soccer, us-sports, cricket, tennis-golf, motorsport, combat-sports, olympics]
   launch: true
-- slug: tech-enthusiast
-  name: "Tech Enthusiast"
-  description: "Gadgets, big tech and consumer technology."
-  topics: [gadgets, deals, big-tech, space-tech, electric-vehicles, consumer-ai, internet-culture]
+- slug: world-affairs
+  name: "World Affairs"
+  description: "Geopolitics, elections and global news."
+  kind: interest
+  topics: [world-politics, us-politics, europe-politics, asia-politics, middle-east, conflicts, diplomacy, global-economy]
+  launch: true
+- slug: investor
+  name: "Markets & Money"
+  description: "Markets, crypto and personal finance."
+  kind: interest
+  topics: [markets, crypto, personal-finance, global-economy, startups]
+  launch: true
+- slug: science-enthusiast
+  name: "Science & Space"
+  description: "Discoveries, space and the environment."
+  kind: interest
+  topics: [science, space-tech, climate]
+  launch: true
+- slug: car-enthusiast
+  name: "Cars"
+  description: "New cars, motorbikes, EVs and motorsport."
+  kind: interest
+  topics: [cars, electric-vehicles, motorsport]
+  launch: true
+- slug: fitness-wellness
+  name: "Health & Fitness"
+  description: "Training, nutrition and wellbeing."
+  kind: interest
+  topics: [health-fitness]
+  launch: true
+- slug: foodie
+  name: "Food"
+  description: "Food trends, restaurants and drinks."
+  kind: interest
+  topics: [food]
+  launch: true
+- slug: traveler
+  name: "Travel"
+  description: "Destinations, airlines and travel rules."
+  kind: interest
+  topics: [travel]
   launch: true

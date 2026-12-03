@@ -1,0 +1,150 @@
+- slug: tech-news
+  name: "Tech News"
+  priority: 1
+  description: "The day's biggest stories across technology."
+  children:
+    - {slug: tech-news/top-stories, name: "Top Tech Stories"}
+    - {slug: tech-news/apps-software, name: "Apps & Software"}
+    - {slug: tech-news/hardware, name: "Hardware & Chips"}
+    - {slug: tech-news/tech-policy, name: "Tech Policy & Regulation"}
+    - {slug: tech-news/tech-business, name: "Tech Business & Earnings"}
+- slug: gaming
+  name: "Gaming"
+  replaces: [game-industry]
+  priority: 1
+  description: "Game releases, platforms, esports and the industry behind them."
+  children:
+    - {slug: gaming/releases, name: "New Releases & Reviews"}
+    - {slug: gaming/pc, name: "PC Gaming"}
+    - {slug: gaming/playstation, name: "PlayStation"}
+    - {slug: gaming/xbox, name: "Xbox"}
+    - {slug: gaming/nintendo, name: "Nintendo"}
+    - {slug: gaming/mobile-games, name: "Mobile Games", replaces: [game-industry/mobile-games]}
+    - {slug: gaming/esports, name: "Esports"}
+    - {slug: gaming/indie, name: "Indie Games", replaces: [game-industry/indie-publishing]}
+    - {slug: gaming/steam, name: "Steam", replaces: [game-industry/steam]}
+    - {slug: gaming/consoles, name: "Console Hardware", replaces: [game-industry/consoles]}
+    - {slug: gaming/studios, name: "Studios & Industry News", replaces: [game-industry/studios]}
+    - {slug: gaming/live-service, name: "Live Service Games", priority: 2, replaces: [game-industry/live-service]}
+- slug: movies-tv
+  name: "Movies & TV"
+  priority: 1
+  description: "Films, series and streaming."
+  children:
+    - {slug: movies-tv/new-movies, name: "New Movies & Trailers"}
+    - {slug: movies-tv/box-office, name: "Box Office"}
+    - {slug: movies-tv/tv-shows, name: "TV Shows"}
+    - {slug: movies-tv/streaming, name: "Streaming Services"}
+    - {slug: movies-tv/awards, name: "Awards & Festivals", priority: 2}
+    - {slug: movies-tv/industry, name: "Studios & Industry", priority: 2}
+- slug: music
+  name: "Music"
+  priority: 2
+  description: "New music, tours and the music business."
+  children:
+    - {slug: music/new-releases, name: "New Releases"}
+    - {slug: music/tours-festivals, name: "Tours & Festivals"}
+    - {slug: music/charts, name: "Charts & Awards"}
+    - {slug: music/industry, name: "Music Industry & Streaming"}
+- slug: anime-comics
+  name: "Anime, Comics & Books"
+  priority: 2
+  description: "Anime, manga, comics and books."
+  children:
+    - {slug: anime-comics/anime, name: "Anime"}
+    - {slug: anime-comics/manga, name: "Manga"}
+    - {slug: anime-comics/comics, name: "Comics"}
+    - {slug: anime-comics/books, name: "Books & Authors"}
+- slug: pop-culture
+  name: "Pop Culture & Celebrities"
+  priority: 2
+  description: "Celebrity news, fashion and culture."
+  children:
+    - {slug: pop-culture/celebrities, name: "Celebrity News"}
+    - {slug: pop-culture/fashion, name: "Fashion & Beauty"}
+    - {slug: pop-culture/art-design, name: "Art & Design"}
+- slug: science
+  name: "Science & Discovery"
+  priority: 1
+  description: "Breakthroughs and discoveries across the sciences."
+  children:
+    - {slug: science/breakthroughs, name: "Breakthroughs"}
+    - {slug: science/physics, name: "Physics"}
+    - {slug: science/biology, name: "Biology & Life Sciences"}
+    - {slug: science/earth, name: "Earth & Oceans"}
+    - {slug: science/archaeology, name: "Archaeology & History"}
+    - {slug: science/astronomy, name: "Astronomy"}
+- slug: climate
+  name: "Climate & Environment"
+  priority: 2
+  description: "Climate, energy and the natural world."
+  children:
+    - {slug: climate/climate-policy, name: "Climate Policy & Talks"}
+    - {slug: climate/extreme-weather, name: "Extreme Weather"}
+    - {slug: climate/renewables, name: "Renewable Energy"}
+    - {slug: climate/wildlife, name: "Wildlife & Nature"}
+- slug: markets
+  name: "Markets & Investing"
+  priority: 1
+  description: "Stock markets, earnings and what moves them."
+  children:
+    - {slug: markets/stocks, name: "Stock Markets"}
+    - {slug: markets/earnings, name: "Company Earnings"}
+    - {slug: markets/commodities, name: "Oil, Gold & Commodities"}
+    - {slug: markets/funds, name: "ETFs & Funds", priority: 2}
+    - {slug: markets/real-estate, name: "Real Estate Market", priority: 2}
+- slug: crypto
+  name: "Crypto"
+  priority: 2
+  description: "Bitcoin, Ethereum and the crypto market."
+  children:
+    - {slug: crypto/bitcoin, name: "Bitcoin"}
+    - {slug: crypto/ethereum, name: "Ethereum"}
+    - {slug: crypto/regulation, name: "Crypto Regulation"}
+    - {slug: crypto/stablecoins, name: "Stablecoins & DeFi", priority: 3}
+- slug: personal-finance
+  name: "Personal Finance"
+  priority: 2
+  description: "Money, savings, taxes and housing costs."
+  children:
+    - {slug: personal-finance/saving, name: "Saving & Banking"}
+    - {slug: personal-finance/credit, name: "Credit & Loans"}
+    - {slug: personal-finance/taxes, name: "Taxes"}
+    - {slug: personal-finance/retirement, name: "Retirement", priority: 3}
+    - {slug: personal-finance/housing, name: "Housing & Mortgages"}
+- slug: health-fitness
+  name: "Health & Fitness"
+  priority: 2
+  description: "Fitness, nutrition and everyday wellbeing."
+  children:
+    - {slug: health-fitness/fitness, name: "Fitness & Training"}
+    - {slug: health-fitness/nutrition, name: "Nutrition & Diet"}
+    - {slug: health-fitness/mental-wellbeing, name: "Mental Wellbeing"}
+    - {slug: health-fitness/sleep-longevity, name: "Sleep & Longevity", priority: 3}
+- slug: cars
+  name: "Cars & Motorbikes"
+  priority: 2
+  description: "New cars, reviews and the auto industry."
+  children:
+    - {slug: cars/new-cars, name: "New Cars & Reviews"}
+    - {slug: cars/auto-industry, name: "Auto Industry"}
+    - {slug: cars/motorbikes, name: "Motorbikes"}
+    - {slug: cars/recalls, name: "Recalls & Safety", priority: 3}
+- slug: food
+  name: "Food & Cooking"
+  priority: 3
+  description: "Food trends, restaurants and drinks."
+  children:
+    - {slug: food/trends, name: "Food Trends"}
+    - {slug: food/restaurants, name: "Restaurants & Chefs"}
+    - {slug: food/food-industry, name: "Food Industry & Prices"}
+    - {slug: food/drinks, name: "Coffee, Wine & Drinks"}
+- slug: travel
+  name: "Travel"
+  priority: 3
+  description: "Destinations, airlines and travel rules."
+  children:
+    - {slug: travel/destinations, name: "Destinations"}
+    - {slug: travel/airlines, name: "Airlines & Airports"}
+    - {slug: travel/rules, name: "Visas & Travel Rules"}
+    - {slug: travel/hotels, name: "Hotels & Stays"}
