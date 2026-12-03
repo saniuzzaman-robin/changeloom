@@ -1,16 +1,11 @@
 name: Android release
 
-# Staging: on pushes to the staging branch that touch the app, build the signed staging release APK and send it
-# to Firebase App Distribution.
-# Prod: on a release tag, after the production environment's reviewers approve, build the signed prod AAB and
+# On a release tag, after the production environment's reviewers approve, build the signed prod AAB and
 # upload it to Play: v1.2.3-alpha.4 to closed testing (the "alpha" track), v1.2.3 to production.
 # versionCode is this workflow's run number plus ANDROID_VERSION_CODE_OFFSET, so it only grows.
 # Setup (WIF, service accounts, GitHub environments): deploy/README.md, Continuous deployment.
 on:
   push:
-    branches: [staging]
-    # Path filters don't apply to tag pushes.
-    paths: [mobile/**, .github/workflows/android-release.yml]
     tags: [v*]
 
 permissions:
@@ -22,15 +17,15 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
+    environment: production
     concurrency:
-      group: android-release-${{ github.ref_type }}
+      group: android-release
       cancel-in-progress: false
     defaults:
       run:
         working-directory: mobile
     env:
-      FLAVOR: ${{ github.ref_type == 'tag' && 'prod' || 'staging' }}
+      FLAVOR: prod
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -47,7 +42,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           for key in GOOGLE_SERVICES_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            [[ -n ${!key} ]] || { echo "Set the $key secret on the ${{ github.ref_type == 'tag' && 'production' || 'staging' }} environment (deploy/README.md)."; exit 1; }
+            [[ -n ${!key} ]] || { echo "Set the $key secret on the production environment (deploy/README.md)."; exit 1; }
           done
           mkdir -p "androidApp/src/$FLAVOR"
           jq -e . <<<"$GOOGLE_SERVICES_JSON" > "androidApp/src/$FLAVOR/google-services.json" \
@@ -75,68 +70,20 @@ jobs:
             "-Pchangeloom.$FLAVOR.apiBaseUrl=$API_BASE_URL"
             "-Pchangeloom.versionCode=$((GITHUB_RUN_NUMBER + ${VERSION_CODE_OFFSET:-0}))"
           )
-          if [[ $FLAVOR == prod ]]; then
-            [[ $GITHUB_REF_NAME =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?)$ ]] \
-              || { echo "release tags look like v1.2.3 or v1.2.3-alpha.4, got $GITHUB_REF_NAME"; exit 1; }
-            props+=("-Pchangeloom.versionName=${BASH_REMATCH[1]}")
-            if [[ -n ${BASH_REMATCH[2]} ]]; then track=alpha; else track=production; fi
-            echo "track=$track" >> "$GITHUB_OUTPUT"
-            [[ -n $ADMOB_APP_ID && -n $ADMOB_NATIVE_AD_UNIT_ID ]] || { echo "Set ANDROID_ADMOB_APP_ID and ANDROID_ADMOB_NATIVE_AD_UNIT_ID on the production environment."; exit 1; }
-            props+=("-Pchangeloom.prod.admobAppId=$ADMOB_APP_ID" "-Pchangeloom.prod.admobNativeAdUnitId=$ADMOB_NATIVE_AD_UNIT_ID")
-            ./gradlew "${props[@]}" :androidApp:bundleProdRelease
-          else
-            # Named after the last release tag: e.g. 1.2.3-staging.45+abc1234 (0.0.0 before the first release).
-            # versionsort.suffix puts v1.2.3-alpha.4 below v1.2.3.
-            git fetch --quiet --force --tags origin
-            tags=$(git -c versionsort.suffix=- tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname)
-            last=${tags%%$'\n'*}
-            version=${last#v}
-            props+=("-Pchangeloom.versionName=${version:-0.0.0}" "-Pchangeloom.stagingBuild=$GITHUB_RUN_NUMBER+${GITHUB_SHA::7}")
-            ./gradlew "${props[@]}" :androidApp:assembleStagingRelease
-          fi
+          [[ $GITHUB_REF_NAME =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?)$ ]] \
+            || { echo "release tags look like v1.2.3 or v1.2.3-alpha.4, got $GITHUB_REF_NAME"; exit 1; }
+          props+=("-Pchangeloom.versionName=${BASH_REMATCH[1]}")
+          if [[ -n ${BASH_REMATCH[2]} ]]; then track=alpha; else track=production; fi
+          echo "track=$track" >> "$GITHUB_OUTPUT"
+          [[ -n $ADMOB_APP_ID && -n $ADMOB_NATIVE_AD_UNIT_ID ]] || { echo "Set ANDROID_ADMOB_APP_ID and ANDROID_ADMOB_NATIVE_AD_UNIT_ID on the production environment."; exit 1; }
+          props+=("-Pchangeloom.prod.admobAppId=$ADMOB_APP_ID" "-Pchangeloom.prod.admobNativeAdUnitId=$ADMOB_NATIVE_AD_UNIT_ID")
+          ./gradlew "${props[@]}" :androidApp:bundleProdRelease
       - id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.ANDROID_RELEASE_SA }}
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-        if: env.FLAVOR == 'staging'
-      # The App Distribution REST API with a gcloud token: firebase-tools can't use Workload Identity credentials
-      # ("Failed to authenticate, have you run firebase login?").
-      - name: Send to Firebase App Distribution
-        if: env.FLAVOR == 'staging'
-        env:
-          FIREBASE_ANDROID_APP_ID: ${{ vars.FIREBASE_ANDROID_APP_ID }}
-          TESTER_GROUPS: ${{ vars.APP_DISTRIBUTION_GROUPS }}
-        run: |
-          [[ -n $FIREBASE_ANDROID_APP_ID && -n $TESTER_GROUPS ]] \
-            || { echo "Set FIREBASE_ANDROID_APP_ID and APP_DISTRIBUTION_GROUPS on the staging environment."; exit 1; }
-          api=https://firebaseappdistribution.googleapis.com
-          project_number="$(cut -d: -f2 <<<"$FIREBASE_ANDROID_APP_ID")"
-          apk=androidApp/build/outputs/apk/staging/release/androidApp-staging-release.apk
-          auth="Authorization: Bearer $(gcloud auth print-access-token)"
-          call() { curl --fail-with-body -sS -H "$auth" "$@"; }
-
-          operation="$(call -X POST "$api/upload/v1/projects/$project_number/apps/$FIREBASE_ANDROID_APP_ID/releases:upload" \
-            -H "X-Goog-Upload-Protocol: raw" -H "X-Goog-Upload-File-Name: $(basename "$apk")" \
-            -H "Content-Type: application/octet-stream" --data-binary "@$apk" | jq -r .name)"
-          # Processing the upload is asynchronous; poll the operation for up to 3 minutes.
-          for _ in $(seq 36); do
-            result="$(call "$api/v1/$operation")"
-            [[ $(jq -r '.done // false' <<<"$result") == true ]] && break
-            sleep 5
-          done
-          [[ $(jq -r '.done // false' <<<"$result") == true ]] || { echo "App Distribution was still processing the APK after 3 minutes"; exit 1; }
-          if jq -e .error <<<"$result" >/dev/null; then jq .error <<<"$result"; exit 1; fi
-          release="$(jq -r .response.release.name <<<"$result")"
-
-          call -X PATCH "$api/v1/$release?updateMask=release_notes.text" -H "Content-Type: application/json" \
-            -d "$(jq -n --arg text "$(git log -1 --format='%h %s')" '{releaseNotes: {text: $text}}')" >/dev/null
-          call -X POST "$api/v1/$release:distribute" -H "Content-Type: application/json" \
-            -d "$(jq -n --arg groups "$TESTER_GROUPS" '{groupAliases: ($groups | split(",") | map(gsub("^\\s+|\\s+$"; "")))}')" >/dev/null
-          echo "Sent $(jq -r '.response.release.displayVersion + " (" + .response.release.buildVersion + ")"' <<<"$result") to $TESTER_GROUPS"
       - name: Upload to Play (closed testing or production)
-        if: env.FLAVOR == 'prod'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
