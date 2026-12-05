@@ -350,6 +350,23 @@ paths:
                       not on screen before this page's time (`seen` false), across all pages.
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /public/stories/{id}:
+    parameters:
+      - $ref: "#/components/parameters/StoryID"
+    get:
+      operationId: getSharedStory
+      summary: Public preview of a story for shared links (no auth; title, summary and date only).
+      security: []
+      responses:
+        "200":
+          description: The story preview.
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SharedStory"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /v1/stories/{id}:
     parameters:
       - $ref: "#/components/parameters/StoryID"
@@ -643,6 +660,14 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
   schemas:
+    SharedStory:
+      type: object
+      required: [id, title, summary, published_at]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        summary: {type: string}
+        published_at: {type: string, format: date-time}
     Error:
       type: object
       required: [code, message]

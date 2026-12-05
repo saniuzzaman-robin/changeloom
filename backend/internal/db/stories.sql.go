@@ -90,6 +90,30 @@ func (q *Queries) DismissStory(ctx context.Context, arg DismissStoryParams) (boo
 	return exists, err
 }
 
+const getSharedStory = `-- name: GetSharedStory :one
+SELECT id, title, summary, published_at FROM stories WHERE id = $1
+`
+
+type GetSharedStoryRow struct {
+	ID          int64
+	Title       string
+	Summary     string
+	PublishedAt time.Time
+}
+
+// The public preview behind shared links: only what a link preview shows, nothing user-specific.
+func (q *Queries) GetSharedStory(ctx context.Context, id int64) (GetSharedStoryRow, error) {
+	row := q.db.QueryRow(ctx, getSharedStory, id)
+	var i GetSharedStoryRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Summary,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
 const getStory = `-- name: GetStory :one
 SELECT s.id, s.title, s.summary, s.body_md, s.kind, s.severity, s.importance, s.published_at, s.created_at AS added_at, uss.read_at,
     s.key_points, s.action_required,
