@@ -34,6 +34,9 @@ tag="$(<curator-tag)"
 exec 9>"$APP_DIR/.curator.lock"
 flock -n 9 || die "another curator job is running"
 
+[[ $(docker inspect -f '{{.State.Health.Status}}' changeloom-db 2>/dev/null) == healthy ]] ||
+	die "the prod database container changeloom-db is not healthy; see: docker logs changeloom-db"
+
 CURATOR_IMAGE="$IMAGE_REPO:$tag"
 export CURATOR_IMAGE
 compose() { docker compose -f "$APP_DIR/curator.compose.yaml" "$@"; }

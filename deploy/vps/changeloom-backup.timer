@@ -1,0 +1,11 @@
+# Starts changeloom-backup.service every night, before the 03:00 curator run; a run missed while the server
+# was down starts at boot.
+[Unit]
+Description=Nightly changeloom database dump
+
+[Timer]
+OnCalendar=*-*-* 02:30 Asia/Singapore
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -13,7 +13,7 @@ DEPLOY_USER="${DEPLOY_USER:-deploy}"
 SWAP_SIZE="${SWAP_SIZE:-2G}"
 SWAP_FILE="${SWAP_FILE:-/swapfile}"
 # Each project's compose files and secrets live in /srv/<name>, owned by the deploy user.
-PROJECT_DIRS="${PROJECT_DIRS:-changeloom cou-alumni-staging cou-alumni-production}"
+PROJECT_DIRS="${PROJECT_DIRS:-changeloom cou-alumni-staging cou-alumni-production backups}"
 # Docker's json-file logs are rotated at this size and count per container.
 LOG_MAX_SIZE="${LOG_MAX_SIZE:-10m}"
 LOG_MAX_FILE="${LOG_MAX_FILE:-3}"

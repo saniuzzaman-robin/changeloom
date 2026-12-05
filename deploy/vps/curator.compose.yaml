@@ -28,7 +28,8 @@ services:
     # Only started by `compose run curator` (curator.sh).
     profiles: [curator]
     env_file: ./curator.env
-    networks: [curator]
+    # curator: its own curator-db; db: the prod Postgres (REMOTE_DATABASE_URL_PROD), started by compose.yaml.
+    networks: [curator, db]
     # The Go binary plus up to CURATOR_CONCURRENCY `claude -p` Node processes.
     mem_limit: 1g
     restart: "no"
@@ -46,6 +47,10 @@ services:
 
 networks:
   curator: {}
+  db:
+    # Created by compose.yaml (the api project); this project only joins it.
+    name: changeloom-db
+    external: true
 
 volumes:
   curator-pgdata:

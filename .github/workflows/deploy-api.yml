@@ -154,7 +154,7 @@ jobs:
           opts=(-i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o "UserKnownHostsFile=$dir/known_hosts" -o ConnectTimeout=20)
           remote="$VPS_USER@$VPS_HOST"
-          scp "${opts[@]}" deploy/vps/{compose.yaml,changeloom.caddy,deploy.sh} "$remote:$VPS_APP_DIR/"
+          scp "${opts[@]}" deploy/vps/{compose.yaml,changeloom.caddy,deploy.sh,backup.sh,changeloom-backup.service,changeloom-backup.timer} "$remote:$VPS_APP_DIR/"
           ssh "${opts[@]}" "$remote" \
             "APP_DIR=$(printf %q "$VPS_APP_DIR") IMAGE_REPO=$(printf %q "$VPS_IMAGE_REPO") bash $(printf %q "$VPS_APP_DIR/deploy.sh") $(printf %q "$COMMIT")"
       - name: Summary

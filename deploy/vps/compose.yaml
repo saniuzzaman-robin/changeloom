@@ -1,9 +1,47 @@
 # changeloom prod api on the shared VPS, run from /srv/changeloom by deploy.sh (it sets API_IMAGE and
 # RUN_AS). Caddy (changeloom.caddy) terminates TLS and proxies to the loopback port.
+# It also runs the prod Postgres (db): always on, no published port, reachable only on the changeloom-db network
+# (the api, deploy.sh's migrations and the curator job join it). backup.sh dumps it nightly.
 # See deploy/README.md, section VPS.
 name: changeloom
 
 services:
+  db:
+    image: postgres:18-alpine
+    # Fixed name: backup.sh, curator.sh and deploy.sh address the container directly, without compose.
+    container_name: changeloom-db
+    # Relative paths resolve against this file's directory (/srv/changeloom). Read only when the volume is
+    # first created.
+    env_file: ./db.env
+    # Sized for the 8 GB VPS shared with other projects: about a quarter of the memory limit for shared buffers.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=50
+    volumes:
+      # Postgres 18 images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      - pgdata:/var/lib/postgresql
+    networks: [db]
+    mem_limit: 1g
+    shm_size: 128m
+    restart: unless-stopped
+    # Time to checkpoint and shut down cleanly on `docker stop`.
+    stop_grace_period: 60s
+    logging:
+      driver: journald
+      options:
+        tag: changeloom-db
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 30s
+
   api:
     image: ${API_IMAGE:?set by deploy.sh}
     # The deploy user's uid:gid, so the api can read the mode-600 key file below.
@@ -17,6 +55,10 @@ services:
     # Loopback only: Docker's port rules bypass ufw.
     ports:
       - 127.0.0.1:8080:8080
+    networks: [db]
+    depends_on:
+      db:
+        condition: service_healthy
     mem_limit: 512m
     restart: unless-stopped
     # The host's journald keeps the logs for its MaxRetentionSec (deploy/README.md, VPS section), not
@@ -31,11 +73,19 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
-      # /health, not /ready: /ready queries the database, so probing it every 30s would keep Neon
-      # compute awake around the clock. Busybox wget is in the alpine image.
+      # /health, not /ready: /ready queries the database, so a database outage would restart-loop the api
+      # instead of just failing its requests. Busybox wget is in the alpine image.
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/health]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 30s
       start_interval: 2s
+
+networks:
+  db:
+    # A fixed name so the curator job (its own compose project) and deploy.sh's goose run can join it.
+    name: changeloom-db
+
+volumes:
+  pgdata:
