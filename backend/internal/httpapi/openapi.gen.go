@@ -314,6 +314,14 @@ type ProfessionKind string
 // Severity defines model for Severity.
 type Severity string
 
+// SharedStory defines model for SharedStory.
+type SharedStory struct {
+	Id          int64     `json:"id"`
+	PublishedAt time.Time `json:"published_at"`
+	Summary     string    `json:"summary"`
+	Title       string    `json:"title"`
+}
+
 // Story defines model for Story.
 type Story struct {
 	// ActionRequired Readers must upgrade, migrate or patch something because of this story.
@@ -636,6 +644,9 @@ type ServerInterface interface {
 
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
+	// GetSharedStory Public preview of a story for shared links (no auth; title, summary and date only).
+	// (GET /public/stories/{id})
+	GetSharedStory(w http.ResponseWriter, r *http.Request, id StoryID)
 
 	// (GET /ready)
 	GetReady(w http.ResponseWriter, r *http.Request)
@@ -753,6 +764,32 @@ func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHealthz(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSharedStory operation middleware
+func (siw *ServerInterfaceWrapper) GetSharedStory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id StoryID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSharedStory(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1578,6 +1615,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices", wrapper.DeleteMyDevice)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices", wrapper.PutMyDevice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/timeline", wrapper.GetTimeline)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/public/stories/{id}", wrapper.GetSharedStory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/stories/{id}", wrapper.GetStory)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/stories/{id}/read", wrapper.MarkStoryUnread)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/stories/{id}/read", wrapper.MarkStoryRead)

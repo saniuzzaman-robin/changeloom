@@ -1780,3 +1780,35 @@ func TestFeedbackCapHoldsUnderConcurrency(t *testing.T) {
 		t.Errorf("%d feedback rows created, want %d (codes %v)", created, maxPerDay, codes)
 	}
 }
+
+func TestSharedStoryIsPublic(t *testing.T) {
+	e := newEnv(t)
+	id := e.insertStory("shared", time.Now(), "languages/go")
+	path := "/public/stories/" + strconv.FormatInt(id, 10)
+
+	var got httpapi.SharedStory
+	if code := e.do(http.MethodGet, path, "", nil, &got); code != http.StatusOK {
+		t.Fatalf("get shared story without a token: status %d", code)
+	}
+	if got.Id != id || got.Title == "" || got.Summary == "" {
+		t.Fatalf("shared story = %+v", got)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := e.srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	_ = resp.Body.Close()
+	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=600" {
+		t.Errorf("Cache-Control = %q", cc)
+	}
+	if code := e.do(http.MethodGet, "/public/stories/999999", "", nil, nil); code != http.StatusNotFound {
+		t.Errorf("missing story: status %d, want 404", code)
+	}
+	if code := e.do(http.MethodGet, "/public/stories/abc", "", nil, nil); code != http.StatusBadRequest {
+		t.Errorf("invalid id: status %d, want 400", code)
+	}
+}

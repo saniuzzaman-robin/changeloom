@@ -395,3 +395,7 @@ LIMIT @page_size;
 INSERT INTO story_views (user_id, story_id)
 SELECT @user_id, s.id FROM stories s WHERE s.id = ANY(@ids::bigint[])
 ON CONFLICT DO NOTHING;
+
+-- name: GetSharedStory :one
+-- The public preview behind shared links: only what a link preview shows, nothing user-specific.
+SELECT id, title, summary, published_at FROM stories WHERE id = @id;

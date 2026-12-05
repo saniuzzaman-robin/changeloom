@@ -397,3 +397,23 @@ func (s *Server) setBoosted(w http.ResponseWriter, r *http.Request, id StoryID, 
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// sharedStoryMaxAge is how long a link preview may be cached by crawlers and the CDN in front.
+const sharedStoryMaxAge = 10 * time.Minute
+
+// GetSharedStory serves the public preview behind shared story links: title, summary and date
+// only, no auth and nothing user-specific. It sits outside /v1/, so it is covered by the per-IP
+// rate limit alone.
+func (s *Server) GetSharedStory(w http.ResponseWriter, r *http.Request, id StoryID) {
+	row, err := s.q.GetSharedStory(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "not_found", "story not found")
+		return
+	}
+	if err != nil {
+		internalError(w, r, "get shared story", err)
+		return
+	}
+	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(sharedStoryMaxAge.Seconds())))
+	writeJSON(w, http.StatusOK, SharedStory{Id: row.ID, Title: row.Title, Summary: row.Summary, PublishedAt: row.PublishedAt})
+}
