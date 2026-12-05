@@ -1,0 +1,14 @@
+# The nightly dump of the prod Postgres (backup.sh), started by changeloom-backup.timer.
+# Install: copy both units to /etc/systemd/system/, then systemctl daemon-reload and
+# systemctl enable --now changeloom-backup.timer. See deploy/README.md, section VPS.
+[Unit]
+Description=changeloom nightly database dump
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+ExecStart=/usr/bin/bash /srv/changeloom/backup.sh
+TimeoutStartSec=1h
