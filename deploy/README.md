@@ -1,14 +1,15 @@
 # Environments, builds and deploys
 
 Changeloom has a local dev setup plus two hosted environments, **staging** and **prod**. Each hosted
-env is fully separate: its own GCP project (which is also its Firebase project), Neon database,
-Cloud Run service and Android app.
+env is fully separate: its own GCP project (which is also its Firebase project), database and Android app.
+Staging's api runs on Cloud Run with a Neon database; prod's runs on the VPS with Postgres in a container
+(Cloud Run prod is retired).
 
 | | dev (local) | staging | prod |
 |---|---|---|---|
 | api `ENV` | `dev` (dev auth: `Bearer dev:<name>`) | `staging` (Firebase auth) | `prod` (Firebase auth) |
 | api settings | root `.env` | `deploy/staging.env` (CI: GitHub variable) | `deploy/prod.env` (CI: GitHub variable) |
-| Database | dev Postgres (`make db-up`) | Neon, staging | Neon, prod |
+| Database | dev Postgres (`make db-up`) | Neon, staging | Postgres on the VPS (`db` container), prod |
 | Android flavor | `staging`/`prod` debug, local api by default | `staging`: `dev.changeloom.android.staging` (installs beside prod), "Changeloom Staging" | `prod`: `dev.changeloom.android` |
 | Curator target | local DB | `--env staging` | `--env prod` |
 
@@ -170,7 +171,6 @@ after it, prod Postgres runs on the VPS (`db` in `compose.yaml`).
 9. **Cutover of changeloom prod** (once; `D=changeloom-api.saniuzzaman.dev`, `<vps-ip>` as above):
    1. Steps 4–7 are done and `dig +short $D` prints the VPS IP.
    2. **First deploy:** merge `staging` into `main` and approve the prod run (step 8 for the GHCR package).
-      Cloud Run prod still gets the same release, so the current app keeps working.
    3. **Smoke test the domain** (the api logs go to the host's journald, kept for `MaxRetentionSec` (set it once in `/etc/systemd/journald.conf.d/`, as in the cou-alumni deploy docs): `ssh deploy@<vps-ip> docker logs --since 10m changeloom-api-1` or `journalctl CONTAINER_TAG=changeloom-api --since '10 min ago'`;
       `docker compose logs` needs the `API_IMAGE` that only `deploy.sh` sets):
       - `curl -fsS https://$D/ready` passes, so Caddy has the certificate and the api reaches the database.
@@ -189,15 +189,12 @@ after it, prod Postgres runs on the VPS (`db` in `compose.yaml`).
         story; the api logs show no 401/403. For a push, set `API_BASE_URL_PROD=https://$D` in
         `curator/.env` and `make curator-sync DEPLOY_ENV=prod` with a new high/critical security story in
         a topic the test account follows; the phone gets it and the logs show no FCM errors.
-   4. **Release the app:** `make release`, then roll it out in Play. Old versions keep calling Cloud Run prod,
-      which the workflow deploys too while `CLOUD_RUN_DEPLOY=true`; both share the Neon DB, which is safe
-      because the api is stateless and push sends lock their rows with `SKIP LOCKED`. **Step 10 ends this:**
-      Cloud Run prod keeps reading Neon, which stops receiving data, so retire it (step 5 below) first, or accept
-      that old app versions show stale content.
-   5. **Retire Cloud Run prod** only after Play's stats show the old versions are gone: delete the service
-      (`gcloud run services delete changeloom-api --project changeloom-prod-510511 --region asia-southeast1`,
-      run it yourself), its uptime check, and set `CLOUD_RUN_DEPLOY=false` in `deploy/prod.env`.
-      `MIN_INSTANCES` is already 0, so until then Cloud Run prod only bills for requests.
+   4. **Release the app:** `make release`, then roll it out in Play. Cloud Run prod is retired, so app versions
+      that still call its old URL stop working: raise the minimum supported version, or leave them to update.
+   5. **Cloud Run prod is retired.** The service, its uptime check and its alert policies were deleted by hand
+      (`gcloud run services delete changeloom-api --project changeloom-prod-510511 --region asia-southeast1`)
+      and `CLOUD_RUN_DEPLOY=false` is set in `deploy/prod.env`, so the workflow no longer builds for or deploys to
+      it. Do this only after step 10 below has moved the data, because Cloud Run reads Neon, not the VPS.
 
 10. **Move the prod database from Neon to the VPS** (once, after step 9; do it in a quiet hour: writes between
     the dump and the switch are lost, so stop the api first). Needs `db.env`, `api.env`, `migrate.env` from step 6
@@ -208,8 +205,8 @@ after it, prod Postgres runs on the VPS (`db` in `compose.yaml`).
        ssh sg1 'sudo install -m 644 /srv/changeloom/changeloom-backup.{service,timer} /etc/systemd/system/ \
          && sudo systemctl daemon-reload && sudo systemctl enable --now changeloom-backup.timer'
        ```
-    2. Stop writes: `ssh deploy@<vps-ip> 'docker stop changeloom-api-1'` (Cloud Run prod too, if it still serves
-       traffic, or its writes are lost).
+    2. Stop writes: `ssh deploy@<vps-ip> 'docker stop changeloom-api-1'` (Cloud Run prod is retired, so nothing
+       else writes).
     3. Dump Neon with the **direct** URL (`pg_dump` 18 or newer, so it reads Neon's version) and restore:
        ```sh
        pg_dump -Fc --no-owner --no-acl "<direct Neon URL>" -f changeloom.dump
@@ -509,12 +506,12 @@ them (see Continuous deployment). Play rejects a `versionCode` it has seen befor
     then shifts traffic. The run summary prints the image (`...api@sha256:...`).
   - **Prod:** runs after CI passes on a push to `main` (a `staging` → `main` merge). After the
     `production` environment's reviewers approve, it builds the image from that commit and pushes it to
-    GHCR (`VPS_IMAGE_REPO:<commit>`) and, while `CLOUD_RUN_DEPLOY=true` in `deploy/prod.env`, to prod's
-    registry, then migrates, deploys, checks and promotes Cloud Run the same way. Last it copies
-    `deploy/vps/{compose.yaml,changeloom.caddy,deploy.sh}` to the VPS and runs `deploy.sh <commit>` there
-    over SSH (VPS step 8). To redeploy or roll back an image that already ran in staging, run Actions →
+    GHCR (`VPS_IMAGE_REPO:<commit>`), copies
+    `deploy/vps/{compose.yaml,changeloom.caddy,deploy.sh,backup.sh,changeloom-backup.*}` to the VPS and runs
+    `deploy.sh <commit>` there over SSH (VPS step 8). `CLOUD_RUN_DEPLOY=false` in `deploy/prod.env` keeps it off
+    Cloud Run (`true` would deploy to prod's registry and Cloud Run again). To redeploy or roll back an image that already ran in staging, run Actions →
     Deploy api → Run workflow with that image: it copies the same digest to the prod registries (crane)
-    and checks out the commit it was built from. Set `CLOUD_RUN_DEPLOY=false` once Cloud Run prod is deleted.
+    and checks out the commit it was built from.
 - `.github/workflows/deploy-curator.yml`: runs after CI passes on a push to `main`. It builds the curator
   image (Claude CLI pinned by `CURATOR_CLAUDE_CODE_VERSION` in `deploy/prod.env`) and pushes it to GHCR
   (`VPS_CURATOR_IMAGE_REPO:<commit>`); after the `production` environment's approval it copies the curator
