@@ -7,7 +7,7 @@ name: changeloom
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     # Fixed name: backup.sh, curator.sh and deploy.sh address the container directly, without compose.
     container_name: changeloom-db
     # Relative paths resolve against this file's directory (/srv/changeloom). Read only when the volume is
@@ -23,7 +23,7 @@ services:
       - -c
       - max_connections=50
     volumes:
-      # Postgres 18 images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
       - pgdata:/var/lib/postgresql
     networks: [db]
     mem_limit: 1g
