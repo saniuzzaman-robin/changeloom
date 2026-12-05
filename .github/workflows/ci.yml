@@ -41,7 +41,7 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: changeloom
           POSTGRES_PASSWORD: changeloom
@@ -77,7 +77,7 @@ jobs:
         working-directory: curator
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: changeloom
           POSTGRES_PASSWORD: changeloom
