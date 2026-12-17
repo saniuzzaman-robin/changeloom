@@ -24,6 +24,7 @@ import dev.changeloom.shared.data.CreateFeedback
 import dev.changeloom.shared.data.MeStats
 import dev.changeloom.shared.data.PagerState
 import dev.changeloom.shared.data.Profession
+import dev.changeloom.shared.data.SignalTracker
 import dev.changeloom.shared.data.Story
 import dev.changeloom.shared.data.StoryCache
 import dev.changeloom.shared.data.StoryPager
@@ -555,7 +556,12 @@ class TimelineViewModel(
     fun dismissError() = repo.clearError()
 }
 
-data class StoryDetailState(val loading: Boolean = true, val story: Story? = null, val error: String? = null)
+data class StoryDetailState(
+    val loading: Boolean = true,
+    val story: Story? = null,
+    val error: String? = null,
+    val boosted: Boolean = false,
+)
 
 class StoryDetailViewModel(
     private val id: Long,
@@ -564,6 +570,7 @@ class StoryDetailViewModel(
     private val strings: Strings,
     private val review: ReviewPrompter,
     private val suggester: FollowSuggester,
+    private val signalTracker: SignalTracker = SignalTracker {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(StoryDetailState())
     val state: StateFlow<StoryDetailState> = _state.asStateFlow()
@@ -578,14 +585,15 @@ class StoryDetailViewModel(
     }
 
     fun load() {
-        _state.value = StoryDetailState()
+        _state.value = StoryDetailState(boosted = id in repo.state.value.boosted)
         viewModelScope.launch {
             try {
                 val story = repo.story(id)
-                _state.value = StoryDetailState(loading = false, story = story)
+                _state.value = StoryDetailState(loading = false, story = story, boosted = id in repo.state.value.boosted)
                 analytics.storyOpen(id)
                 review.storyRead()
                 suggester.recordOpen(story.topics)
+                signalTracker.record(id, opened = true)
                 repo.setRead(id, true) // opening a story marks it read
             } catch (e: CancellationException) {
                 throw e
@@ -610,7 +618,40 @@ class StoryDetailViewModel(
         viewModelScope.launch { repo.setBookmarked(id, on) }
     }
 
-    fun shared() = analytics.share(id)
+    fun shared() {
+        analytics.share(id)
+        viewModelScope.launch {
+            signalTracker.record(id, shared = true)
+            signalTracker.flush()
+        }
+    }
+
+    fun sourceClicked() {
+        viewModelScope.launch {
+            signalTracker.record(id, sourceClicked = true)
+            signalTracker.flush()
+        }
+    }
+
+    fun recordDwell(dwellMs: Int) {
+        if (dwellMs <= 0) return
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                signalTracker.record(id, dwellMs = dwellMs)
+                signalTracker.flush()
+            }
+        }
+    }
+
+    fun moreLikeThis() {
+        if (_state.value.boosted) return
+        _state.update { it.copy(boosted = true) }
+        viewModelScope.launch { repo.boost(id) }
+    }
+
+    fun notInterested() {
+        viewModelScope.launch { repo.dismiss(id) }
+    }
 }
 
 /**

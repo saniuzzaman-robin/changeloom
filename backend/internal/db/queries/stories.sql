@@ -1,35 +1,10 @@
 -- name: ListTimeline :many
--- Stories in the window (deals only for the user's country, or global ones) that match the user's
--- followed topics, and nothing else: tier 0 is tagged with a followed topic (or a descendant of one);
--- professions only suggest topics at onboarding and add no stories. Unread first, by score: tier,
--- importance and severity points, action_weight for an action-required story, plus the topic
--- affinity bonus, minus one point per decay_hours of age at as_of, minus seen_penalty for a story
--- first seen before seen_before and not saved. Age runs from when the story was added (created_at)
--- plus fetch_lag_weight of the time between publishing and adding it, so a story the curator found
--- days late ranks near new ones (1 counts age from published_at alone, 0 from created_at alone). Read
--- stories (score 0) follow, newest first. Every input is fixed for a given as_of, so later views or
--- new stories don't move rows across a page boundary.
--- Affinity: the user's history is every story they saw, read, saved, boosted or dismissed from
--- affinity_since to as_of; a story counts as engaged when it was read, saved or boosted and not
--- dismissed, and a boosted one ("More like this") weighs as boost_engagements engaged stories. A
--- topic's rate is its weighted engaged share, smoothed toward the user's overall rate by affinity_prior pseudo-stories, and
--- its bonus is affinity_weight times its rate minus the overall rate, so a topic without history,
--- or a user without any, adds nothing. A story takes the mean bonus of its in-tier topics.
--- Feedback: dismissed stories are left out. A muted topic covers its descendants down to (not
--- including) a followed one, and following likewise stops at a muted descendant, so the most
--- specific choice wins. Muted topics give no tier, so a story needs a followed topic that isn't muted.
--- Optional filters: kinds (empty means all), read_filter (NULL both, true read only, false unread only)
--- and action_filter (NULL both, true action-required only, false the others).
--- Unread stories of a followed topic (tier 0) come before every other unread story, whatever their score.
--- Keyset pagination on (is_read, is_followed, score, published_at, id).
--- seen: the story was on screen (story_views) before as_of; unseen_count counts the unread, unseen
--- stories of the whole filtered set, not only the page, so the first page can say how many are new.
--- Tiers come from one pass over the in-tier topics' story_topics rows instead of per-story
--- subqueries, and topic slugs are built only for the page: per-row subplans over the whole window
--- inflated the plan cost past jit_above_cost, and JIT compilation took ~90% of the query time.
--- The in-tier topics go in as an array: the recursive CTE's row estimate is ~200x too high, which made
--- the planner seq scan all stories; with the array it reads story_topics_topic_id_idx and then only the
--- matching stories by id. story_views is consulted only for a story the seen penalty could apply to.
+-- Personalized multi-tier timeline: blends the user's followed topics (tier 0) with high-signal
+-- unread discovery stories from positive-affinity topics (tier 1), related topics (tier 3), and
+-- the user's profession areas (tier 2), excluding dismissed stories and muted topics.
+-- Scoring combines importance, cached decayed topic & kind affinity (from user_topic_affinity /
+-- user_kind_affinity), severity, action_required, freshness decay, seen penalty, and tier penalty.
+-- Keyset pagination on (is_read, score, published_at, id).
 WITH RECURSIVE followed AS (
     SELECT ut.topic_id AS id FROM user_topics ut WHERE ut.user_id = @user_id
     UNION
@@ -40,83 +15,91 @@ WITH RECURSIVE followed AS (
     UNION
     SELECT t.id FROM topics t JOIN muted m ON t.parent_id = m.id
     WHERE NOT EXISTS (SELECT 1 FROM user_topics ut WHERE ut.user_id = @user_id AND ut.topic_id = t.id)
-), in_tier AS (
+), prof_roots AS (
+    SELECT pt.topic_id AS id
+    FROM user_professions up
+    JOIN profession_topics pt ON pt.profession_id = up.profession_id
+    WHERE up.user_id = @user_id
+), prof_topics AS (
+    SELECT pr.id FROM prof_roots pr
+    UNION
+    SELECT t.id FROM topics t JOIN prof_topics p ON t.parent_id = p.id
+), followed_ids AS (
     SELECT ARRAY(SELECT f.id FROM followed f EXCEPT SELECT m.id FROM muted m) AS ids
-), history AS (
-    SELECT sv.story_id FROM story_views sv
-    WHERE sv.user_id = @user_id AND sv.seen_at >= @affinity_since AND sv.seen_at < sqlc.arg(as_of)::timestamptz
-    UNION
-    SELECT h.story_id FROM user_story_state h
-    WHERE h.user_id = @user_id AND h.read_at >= @affinity_since AND h.read_at < sqlc.arg(as_of)::timestamptz
-    UNION
-    SELECT h.story_id FROM user_bookmarks h
-    WHERE h.user_id = @user_id AND h.created_at >= @affinity_since AND h.created_at < sqlc.arg(as_of)::timestamptz
-    UNION
-    SELECT h.story_id FROM user_story_dismissals h
-    WHERE h.user_id = @user_id AND h.dismissed_at >= @affinity_since AND h.dismissed_at < sqlc.arg(as_of)::timestamptz
-    UNION
-    SELECT h.story_id FROM user_story_boosts h
-    WHERE h.user_id = @user_id AND h.created_at >= @affinity_since AND h.created_at < sqlc.arg(as_of)::timestamptz
-), history_state AS (
-    SELECT h.story_id,
-        EXISTS (
-            SELECT 1 FROM user_story_dismissals d
-            WHERE d.user_id = @user_id AND d.story_id = h.story_id AND d.dismissed_at < sqlc.arg(as_of)::timestamptz
-        ) AS dismissed,
-        EXISTS (
-            SELECT 1 FROM user_story_state x
-            WHERE x.user_id = @user_id AND x.story_id = h.story_id AND x.read_at < sqlc.arg(as_of)::timestamptz
-        ) OR EXISTS (
-            SELECT 1 FROM user_bookmarks b
-            WHERE b.user_id = @user_id AND b.story_id = h.story_id AND b.created_at < sqlc.arg(as_of)::timestamptz
-        ) AS kept,
-        EXISTS (
-            SELECT 1 FROM user_story_boosts x
-            WHERE x.user_id = @user_id AND x.story_id = h.story_id AND x.created_at < sqlc.arg(as_of)::timestamptz
-        ) AS boosted
-    FROM history h
-), engagement AS (
-    SELECT hs.story_id,
-        CASE WHEN NOT hs.dismissed AND (hs.kept OR hs.boosted) THEN 1 ELSE 0 END AS engaged,
-        CASE WHEN hs.boosted AND NOT hs.dismissed THEN sqlc.arg(boost_engagements)::float8 ELSE 1 END AS weight
-    FROM history_state hs
-), overall AS (
-    SELECT coalesce(sum(e.weight * e.engaged) / nullif(sum(e.weight), 0), 0)::float8 AS rate FROM engagement e
-), topic_bonus AS (
-    SELECT st.topic_id,
-        sqlc.arg(affinity_weight)::float8 * (
-            (sum(e.weight * e.engaged) + sqlc.arg(affinity_prior)::float8 * o.rate)
-                / (sum(e.weight) + sqlc.arg(affinity_prior)::float8)
-            - o.rate
-        ) AS bonus
-    FROM engagement e
-    JOIN story_topics st ON st.story_id = e.story_id
-    CROSS JOIN overall o
-    WHERE st.topic_id = ANY((SELECT it.ids FROM in_tier it)::bigint[])
-    GROUP BY st.topic_id, o.rate
+), muted_ids AS (
+    SELECT ARRAY(SELECT m.id FROM muted m) AS ids
+), candidate_topics AS (
+    SELECT t_id AS topic_id, 0::integer AS tier, ''::text AS reason
+    FROM unnest((SELECT fi.ids FROM followed_ids fi)::bigint[]) AS t_id
+    UNION ALL
+    SELECT uta.topic_id, 1::integer AS tier, tp.name AS reason
+    FROM user_topic_affinity uta
+    JOIN topics tp ON tp.id = uta.topic_id
+    WHERE uta.user_id = @user_id
+        AND uta.score > 0.25
+        AND NOT (uta.topic_id = ANY((SELECT fi.ids FROM followed_ids fi)::bigint[]))
+        AND NOT (uta.topic_id = ANY((SELECT mi.ids FROM muted_ids mi)::bigint[]))
+    UNION ALL
+    SELECT rel.other_id AS topic_id, 3::integer AS tier, src.name AS reason
+    FROM (
+        SELECT tr.related_id AS other_id, tr.topic_id AS from_id
+        FROM topic_relations tr
+        WHERE tr.topic_id = ANY((SELECT fi.ids FROM followed_ids fi)::bigint[])
+        UNION ALL
+        SELECT tr.topic_id AS other_id, tr.related_id AS from_id
+        FROM topic_relations tr
+        WHERE tr.related_id = ANY((SELECT fi.ids FROM followed_ids fi)::bigint[])
+    ) rel
+    JOIN topics src ON src.id = rel.from_id
+    WHERE NOT (rel.other_id = ANY((SELECT fi.ids FROM followed_ids fi)::bigint[]))
+        AND NOT (rel.other_id = ANY((SELECT mi.ids FROM muted_ids mi)::bigint[]))
+    UNION ALL
+    SELECT pt.id AS topic_id, 2::integer AS tier, tp.name AS reason
+    FROM prof_topics pt
+    JOIN topics tp ON tp.id = pt.id
+    WHERE NOT (pt.id = ANY((SELECT fi.ids FROM followed_ids fi)::bigint[]))
+        AND NOT (pt.id = ANY((SELECT mi.ids FROM muted_ids mi)::bigint[]))
+), best_topic AS (
+    SELECT DISTINCT ON (ct.topic_id) ct.topic_id, ct.tier, ct.reason
+    FROM candidate_topics ct
+    ORDER BY ct.topic_id, ct.tier ASC
+), candidate_id_arr AS (
+    SELECT ARRAY(SELECT bt.topic_id FROM best_topic bt) AS ids
 ), story_tier AS (
-    SELECT st.story_id, 0 AS tier, avg(coalesce(tb.bonus, 0))::float8 AS affinity
+    SELECT st.story_id,
+        min(bt.tier)::integer AS tier,
+        avg(coalesce(uta.score, 0))::float8 AS topic_affinity,
+        (array_agg(bt.reason ORDER BY bt.tier ASC, coalesce(uta.score, 0) DESC, bt.topic_id ASC))[1]::text AS match_reason
     FROM story_topics st
-    LEFT JOIN topic_bonus tb ON tb.topic_id = st.topic_id
-    WHERE st.topic_id = ANY((SELECT it.ids FROM in_tier it)::bigint[])
+    JOIN best_topic bt ON bt.topic_id = st.topic_id
+    LEFT JOIN user_topic_affinity uta ON uta.user_id = @user_id AND uta.topic_id = st.topic_id
+    WHERE st.topic_id = ANY((SELECT ca.ids FROM candidate_id_arr ca)::bigint[])
     GROUP BY st.story_id
 ), ranked AS (
     SELECT s.id, s.title, s.summary, s.kind, s.severity, s.importance, s.published_at, s.created_at, uss.read_at,
-        s.key_points, s.action_required,
+        s.key_points, s.action_required, s.action_note, s.image_url, s.image_width, s.image_height,
         (uss.read_at IS NOT NULL) AS is_read,
         (ub.story_id IS NOT NULL) AS is_bookmarked,
         s.id IN (
             SELECT sv.story_id FROM story_views sv
             WHERE sv.user_id = @user_id AND sv.seen_at < sqlc.arg(as_of)::timestamptz
         ) AS is_seen,
-        stt.tier, stt.affinity
+        stt.tier, stt.topic_affinity,
+        coalesce(uka.score, 0)::float8 AS kind_affinity,
+        CASE WHEN stt.tier = 0 THEN ''::text ELSE coalesce(stt.match_reason, '') END AS match_reason
     FROM stories s
     JOIN story_tier stt ON stt.story_id = s.id
     LEFT JOIN user_story_state uss ON uss.story_id = s.id AND uss.user_id = @user_id
     LEFT JOIN user_bookmarks ub ON ub.story_id = s.id AND ub.user_id = @user_id
     LEFT JOIN user_story_dismissals usd ON usd.story_id = s.id AND usd.user_id = @user_id
+    LEFT JOIN user_kind_affinity uka ON uka.user_id = @user_id AND uka.kind = s.kind
     WHERE s.published_at >= @since
     AND usd.story_id IS NULL
+    -- Discovery tiers only surface unread, higher-importance stories.
+    AND (
+        stt.tier = 0
+        OR (uss.read_at IS NULL AND ((stt.tier IN (1, 3) AND s.importance >= 3) OR (stt.tier = 2 AND s.importance >= 4)))
+    )
     AND (
         s.kind <> 'deal' OR cardinality(s.countries) = 0
         OR (SELECT u.country FROM users u WHERE u.id = @user_id) = ANY(s.countries)
@@ -129,13 +112,17 @@ WITH RECURSIVE followed AS (
     SELECT r.*,
         CASE WHEN r.is_read THEN 0 ELSE
             sqlc.arg(importance_weight)::float8 * r.importance
-            - sqlc.arg(tier_weight)::float8 * CASE r.tier WHEN 0 THEN 0 ELSE r.tier - 1 END
-            + r.affinity
+            - CASE r.tier
+                WHEN 0 THEN 0::float8
+                WHEN 1 THEN sqlc.arg(tier_weight)::float8 * 0.6
+                WHEN 3 THEN sqlc.arg(tier_weight)::float8 * 0.75
+                ELSE sqlc.arg(tier_weight)::float8
+              END
+            + r.topic_affinity
+            + r.kind_affinity
             + sqlc.arg(severity_weight)::float8
                 * CASE r.severity WHEN 'critical' THEN 3 WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END
             + CASE WHEN r.action_required THEN sqlc.arg(action_weight)::float8 ELSE 0 END
-            -- Only the total is clamped, so a weight of 1 gives exactly as_of - published_at, even for a
-            -- story added after as_of. Interval arithmetic is exact to the microsecond, so equal ages tie.
             - extract(epoch FROM greatest(
                 sqlc.arg(as_of)::timestamptz - r.created_at
                     + sqlc.arg(fetch_lag_weight)::float8 * greatest(r.created_at - r.published_at, interval '0'),
@@ -148,8 +135,7 @@ WITH RECURSIVE followed AS (
                 ) THEN sqlc.arg(seen_penalty)::float8
                 ELSE 0 END
         END::float8 AS score,
-        (NOT r.is_read AND r.tier = 0) AS is_followed,
-        count(*) FILTER (WHERE NOT r.is_read AND NOT r.is_seen) OVER () AS unseen_count
+        count(*) FILTER (WHERE NOT r.is_read AND NOT r.is_seen AND r.tier = 0) OVER () AS unseen_count
     FROM ranked r
 ), page AS (
     SELECT sc.* FROM scored sc
@@ -157,23 +143,18 @@ WITH RECURSIVE followed AS (
         OR sc.is_read > sqlc.narg(cursor_read)::boolean
         OR (
             sc.is_read = sqlc.narg(cursor_read)::boolean
-            AND (
-                sc.is_followed < sqlc.narg(cursor_followed)::boolean
-                OR (
-                    sc.is_followed = sqlc.narg(cursor_followed)::boolean
-                    AND (sc.score, sc.published_at, sc.id) < (
-                        sqlc.narg(cursor_score)::float8, sqlc.narg(cursor_published_at)::timestamptz, sqlc.narg(cursor_id)::bigint
-                    )
-                )
+            AND (sc.score, sc.published_at, sc.id) < (
+                sqlc.narg(cursor_score)::float8, sqlc.narg(cursor_published_at)::timestamptz, sqlc.narg(cursor_id)::bigint
             )
         )
-    ORDER BY sc.is_read ASC, sc.is_followed DESC, sc.score DESC, sc.published_at DESC, sc.id DESC
+    ORDER BY sc.is_read ASC, sc.score DESC, sc.published_at DESC, sc.id DESC
     LIMIT @page_size
 )
 SELECT p.id, p.title, p.summary, p.kind, p.severity, p.importance, p.published_at, p.created_at AS added_at, p.read_at,
-    p.key_points, p.action_required,
+    p.key_points, p.action_required, p.action_note, p.image_url, p.image_width, p.image_height,
     p.is_bookmarked::boolean AS is_bookmarked,
     p.tier::integer AS tier,
+    p.match_reason::text AS match_reason,
     p.score::float8 AS score,
     p.is_seen::boolean AS seen,
     p.unseen_count::bigint AS unseen_count,
@@ -182,11 +163,11 @@ SELECT p.id, p.title, p.summary, p.kind, p.severity, p.importance, p.published_a
         WHERE stp.story_id = p.id ORDER BY tp.slug
     )::text[] AS topics
 FROM page p
-ORDER BY p.is_read ASC, p.is_followed DESC, p.score DESC, p.published_at DESC, p.id DESC;
+ORDER BY p.is_read ASC, p.score DESC, p.published_at DESC, p.id DESC;
 
 -- name: GetStory :one
 SELECT s.id, s.title, s.summary, s.body_md, s.kind, s.severity, s.importance, s.published_at, s.created_at AS added_at, uss.read_at,
-    s.key_points, s.action_required,
+    s.key_points, s.action_required, s.action_note, s.image_url, s.image_width, s.image_height,
     coalesce(s.dedupe_keys ->> 'version', '')::text AS version,
     (ub.story_id IS NOT NULL)::boolean AS is_bookmarked,
     ARRAY(
@@ -250,7 +231,7 @@ WITH RECURSIVE muted AS (
     SELECT th.id FROM thread th ORDER BY th.published_at DESC, th.id DESC LIMIT @page_size
 )
 SELECT s.id, s.title, s.summary, s.kind, s.severity, s.importance, s.published_at, uss.read_at,
-    s.key_points, s.action_required,
+    s.key_points, s.action_required, s.action_note, s.image_url, s.image_width, s.image_height,
     coalesce(s.dedupe_keys ->> 'version', '')::text AS version,
     (ub.story_id IS NOT NULL)::boolean AS is_bookmarked,
     ARRAY(
@@ -327,7 +308,7 @@ DELETE FROM user_bookmarks WHERE user_id = @user_id AND story_id = ANY(@ids::big
 -- The user's bookmarked stories, most recently bookmarked first. Keyset pagination on
 -- (bookmarked_at, id).
 SELECT s.id, s.title, s.summary, s.kind, s.severity, s.importance, s.published_at, s.created_at AS added_at, uss.read_at,
-    s.key_points, s.action_required,
+    s.key_points, s.action_required, s.action_note, s.image_url, s.image_width, s.image_height,
     ub.created_at AS bookmarked_at,
     ARRAY(
         SELECT tp.slug FROM story_topics stp JOIN topics tp ON tp.id = stp.topic_id
@@ -365,7 +346,7 @@ WITH word_match AS (
     ) AS found
 )
 SELECT s.id, s.title, s.summary, s.kind, s.severity, s.importance, s.published_at, s.created_at AS added_at, uss.read_at,
-    s.key_points, s.action_required,
+    s.key_points, s.action_required, s.action_note, s.image_url, s.image_width, s.image_height,
     (ub.story_id IS NOT NULL)::boolean AS is_bookmarked,
     ARRAY(
         SELECT tp.slug FROM story_topics stp JOIN topics tp ON tp.id = stp.topic_id
@@ -395,6 +376,195 @@ LIMIT @page_size;
 INSERT INTO story_views (user_id, story_id)
 SELECT @user_id, s.id FROM stories s WHERE s.id = ANY(@ids::bigint[])
 ON CONFLICT DO NOTHING;
+
+-- name: UpsertStorySignal :exec
+-- Idempotent upsert of engagement signals for one story; unknown story ids are ignored.
+INSERT INTO user_story_signals (user_id, story_id, opened_at, dwell_ms, source_clicked_at, shared_at, updated_at)
+SELECT sqlc.arg(user_id)::bigint,
+    s.id,
+    CASE WHEN sqlc.arg(opened)::boolean THEN now() END,
+    GREATEST(0, LEAST(300000, sqlc.arg(dwell_ms)::integer)),
+    CASE WHEN sqlc.arg(source_clicked)::boolean THEN now() END,
+    CASE WHEN sqlc.arg(shared)::boolean THEN now() END,
+    now()
+FROM stories s
+WHERE s.id = sqlc.arg(story_id)::bigint
+ON CONFLICT (user_id, story_id) DO UPDATE
+SET opened_at = COALESCE(user_story_signals.opened_at, EXCLUDED.opened_at),
+    dwell_ms = GREATEST(user_story_signals.dwell_ms, EXCLUDED.dwell_ms),
+    source_clicked_at = COALESCE(user_story_signals.source_clicked_at, EXCLUDED.source_clicked_at),
+    shared_at = COALESCE(user_story_signals.shared_at, EXCLUDED.shared_at),
+    updated_at = now();
+
+-- name: GetUserAffinityComputedAt :one
+SELECT affinity_computed_at FROM users WHERE id = @user_id;
+
+-- name: InvalidateUserAffinity :exec
+UPDATE users SET affinity_computed_at = NULL WHERE id = @user_id;
+
+-- name: TouchUserAffinityComputedAt :exec
+UPDATE users SET affinity_computed_at = @computed_at WHERE id = @user_id;
+
+-- name: ClearUserTopicAffinity :exec
+DELETE FROM user_topic_affinity WHERE user_id = @user_id;
+
+-- name: ClearUserKindAffinity :exec
+DELETE FROM user_kind_affinity WHERE user_id = @user_id;
+
+-- name: RecomputeUserTopicAffinity :exec
+-- Computes exponentially decayed (14-day half-life) topic affinity with empirical-Bayes smoothing,
+-- bounded curve, and sibling (30%) + topic_relations (25%) spillover. Uses LEFT JOINs instead of
+-- correlated EXISTS subplans to avoid Postgres JIT spikes.
+WITH history AS (
+    SELECT sv.story_id, sv.seen_at AS ts FROM story_views sv
+    WHERE sv.user_id = sqlc.arg(user_id) AND sv.seen_at >= sqlc.arg(affinity_since)::timestamptz AND sv.seen_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT uss.story_id, uss.updated_at AS ts FROM user_story_signals uss
+    WHERE uss.user_id = sqlc.arg(user_id) AND uss.updated_at >= sqlc.arg(affinity_since)::timestamptz AND uss.updated_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ub.story_id, ub.created_at AS ts FROM user_bookmarks ub
+    WHERE ub.user_id = sqlc.arg(user_id) AND ub.created_at >= sqlc.arg(affinity_since)::timestamptz AND ub.created_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ud.story_id, ud.dismissed_at AS ts FROM user_story_dismissals ud
+    WHERE ud.user_id = sqlc.arg(user_id) AND ud.dismissed_at >= sqlc.arg(affinity_since)::timestamptz AND ud.dismissed_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ubo.story_id, ubo.created_at AS ts FROM user_story_boosts ubo
+    WHERE ubo.user_id = sqlc.arg(user_id) AND ubo.created_at >= sqlc.arg(affinity_since)::timestamptz AND ubo.created_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ur.story_id, ur.read_at AS ts FROM user_story_state ur
+    WHERE ur.user_id = sqlc.arg(user_id) AND ur.read_at >= sqlc.arg(affinity_since)::timestamptz AND ur.read_at < sqlc.arg(as_of)::timestamptz
+), latest AS (
+    SELECT h.story_id, max(h.ts) AS event_at FROM history h GROUP BY h.story_id
+), story_signal AS (
+    SELECT l.story_id,
+        power(0.5::float8, greatest(extract(epoch FROM (sqlc.arg(as_of)::timestamptz - l.event_at)) / (14.0 * 86400.0), 0.0)) AS decay,
+        CASE
+            WHEN ud.story_id IS NOT NULL THEN -4.0::float8
+            ELSE
+                (CASE WHEN ubo.story_id IS NOT NULL THEN 5.0::float8 ELSE 0.0 END)
+                + (CASE WHEN ub.story_id IS NOT NULL THEN 4.0::float8 ELSE 0.0 END)
+                + (CASE WHEN sig.shared_at IS NOT NULL THEN 3.5::float8 ELSE 0.0 END)
+                + (CASE WHEN sig.source_clicked_at IS NOT NULL THEN 3.0::float8 ELSE 0.0 END)
+                + (CASE
+                    WHEN sig.opened_at IS NOT NULL AND sig.dwell_ms >= 15000 THEN 2.5::float8
+                    WHEN sig.opened_at IS NOT NULL THEN 1.2::float8
+                    WHEN ur.story_id IS NOT NULL AND sig.story_id IS NULL THEN 0.8::float8
+                    ELSE 0.0
+                  END)
+                + (CASE
+                    WHEN ubo.story_id IS NULL AND ub.story_id IS NULL AND sig.opened_at IS NULL AND ur.story_id IS NULL
+                        AND sv.story_id IS NOT NULL AND sv.seen_at < sqlc.arg(seen_before)::timestamptz
+                    THEN -0.25::float8
+                    ELSE 0.0
+                  END)
+        END AS raw_signal
+    FROM latest l
+    LEFT JOIN user_story_dismissals ud ON ud.user_id = sqlc.arg(user_id) AND ud.story_id = l.story_id AND ud.dismissed_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_story_boosts ubo ON ubo.user_id = sqlc.arg(user_id) AND ubo.story_id = l.story_id AND ubo.created_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_bookmarks ub ON ub.user_id = sqlc.arg(user_id) AND ub.story_id = l.story_id AND ub.created_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_story_signals sig ON sig.user_id = sqlc.arg(user_id) AND sig.story_id = l.story_id AND sig.updated_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_story_state ur ON ur.user_id = sqlc.arg(user_id) AND ur.story_id = l.story_id AND ur.read_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN story_views sv ON sv.user_id = sqlc.arg(user_id) AND sv.story_id = l.story_id AND sv.seen_at < sqlc.arg(as_of)::timestamptz
+), direct AS (
+    SELECT st.topic_id,
+        GREATEST(-3.0::float8, LEAST(4.0::float8,
+            4.0::float8 * (sum(ss.raw_signal * ss.decay) / (sum(ss.decay) + sqlc.arg(affinity_prior)::float8))
+            / (abs(sum(ss.raw_signal * ss.decay) / (sum(ss.decay) + sqlc.arg(affinity_prior)::float8)) + 2.5::float8)
+        )) AS score
+    FROM story_signal ss
+    JOIN story_topics st ON st.story_id = ss.story_id
+    WHERE ss.raw_signal <> 0
+    GROUP BY st.topic_id
+), parent_pos AS (
+    SELECT t.parent_id AS root_id, avg(d.score) AS avg_score
+    FROM direct d
+    JOIN topics t ON t.id = d.topic_id
+    WHERE d.score > 0 AND t.parent_id IS NOT NULL
+    GROUP BY t.parent_id
+), sibling_spill AS (
+    SELECT t.id AS topic_id, (pp.avg_score * 0.30)::float8 AS spill
+    FROM parent_pos pp
+    JOIN topics t ON t.parent_id = pp.root_id OR t.id = pp.root_id
+), rel_spill AS (
+    SELECT CASE WHEN tr.topic_id = d.topic_id THEN tr.related_id ELSE tr.topic_id END AS topic_id,
+        max(d.score * 0.25)::float8 AS spill
+    FROM direct d
+    JOIN topic_relations tr ON tr.topic_id = d.topic_id OR tr.related_id = d.topic_id
+    WHERE d.score > 0
+    GROUP BY 1
+), combined AS (
+    SELECT topic_id, score FROM direct
+    UNION ALL
+    SELECT topic_id, spill AS score FROM sibling_spill
+    UNION ALL
+    SELECT topic_id, spill AS score FROM rel_spill
+), final_scores AS (
+    SELECT c.topic_id,
+        CASE
+            WHEN min(c.score) < 0 THEN min(c.score)
+            ELSE max(c.score)
+        END::real AS score
+    FROM combined c
+    GROUP BY c.topic_id
+)
+INSERT INTO user_topic_affinity (user_id, topic_id, score, updated_at)
+SELECT sqlc.arg(user_id), fs.topic_id, fs.score, sqlc.arg(as_of)::timestamptz
+FROM final_scores fs
+WHERE abs(fs.score) >= 0.05;
+
+-- name: RecomputeUserKindAffinity :exec
+-- Computes exponentially decayed kind preference centered around the user's mean signal, bounded
+-- to [-0.8, +1.0] so format preference nudges ranking without hiding critical security alerts.
+WITH history AS (
+    SELECT uss.story_id, uss.updated_at AS ts FROM user_story_signals uss
+    WHERE uss.user_id = sqlc.arg(user_id) AND uss.updated_at >= sqlc.arg(affinity_since)::timestamptz AND uss.updated_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ub.story_id, ub.created_at AS ts FROM user_bookmarks ub
+    WHERE ub.user_id = sqlc.arg(user_id) AND ub.created_at >= sqlc.arg(affinity_since)::timestamptz AND ub.created_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ud.story_id, ud.dismissed_at AS ts FROM user_story_dismissals ud
+    WHERE ud.user_id = sqlc.arg(user_id) AND ud.dismissed_at >= sqlc.arg(affinity_since)::timestamptz AND ud.dismissed_at < sqlc.arg(as_of)::timestamptz
+    UNION ALL
+    SELECT ubo.story_id, ubo.created_at AS ts FROM user_story_boosts ubo
+    WHERE ubo.user_id = sqlc.arg(user_id) AND ubo.created_at >= sqlc.arg(affinity_since)::timestamptz AND ubo.created_at < sqlc.arg(as_of)::timestamptz
+), latest AS (
+    SELECT h.story_id, max(h.ts) AS event_at FROM history h GROUP BY h.story_id
+), story_signal AS (
+    SELECT s.kind,
+        power(0.5::float8, greatest(extract(epoch FROM (sqlc.arg(as_of)::timestamptz - l.event_at)) / (14.0 * 86400.0), 0.0)) AS decay,
+        CASE
+            WHEN ud.story_id IS NOT NULL THEN -3.0::float8
+            ELSE
+                (CASE WHEN ubo.story_id IS NOT NULL THEN 4.0::float8 ELSE 0.0 END)
+                + (CASE WHEN ub.story_id IS NOT NULL THEN 3.0::float8 ELSE 0.0 END)
+                + (CASE WHEN sig.shared_at IS NOT NULL THEN 2.5::float8 ELSE 0.0 END)
+                + (CASE WHEN sig.source_clicked_at IS NOT NULL THEN 2.0::float8 ELSE 0.0 END)
+                + (CASE WHEN sig.opened_at IS NOT NULL AND sig.dwell_ms >= 15000 THEN 2.0::float8
+                        WHEN sig.opened_at IS NOT NULL THEN 1.0::float8
+                        ELSE 0.0 END)
+        END AS raw_signal
+    FROM latest l
+    JOIN stories s ON s.id = l.story_id
+    LEFT JOIN user_story_dismissals ud ON ud.user_id = sqlc.arg(user_id) AND ud.story_id = l.story_id AND ud.dismissed_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_story_boosts ubo ON ubo.user_id = sqlc.arg(user_id) AND ubo.story_id = l.story_id AND ubo.created_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_bookmarks ub ON ub.user_id = sqlc.arg(user_id) AND ub.story_id = l.story_id AND ub.created_at < sqlc.arg(as_of)::timestamptz
+    LEFT JOIN user_story_signals sig ON sig.user_id = sqlc.arg(user_id) AND sig.story_id = l.story_id AND sig.updated_at < sqlc.arg(as_of)::timestamptz
+), overall AS (
+    SELECT coalesce(sum(ss.raw_signal * ss.decay) / nullif(sum(ss.decay), 0), 0)::float8 AS mean FROM story_signal ss
+), per_kind AS (
+    SELECT ss.kind,
+        ((sum(ss.raw_signal * ss.decay) + sqlc.arg(affinity_prior)::float8 * o.mean) / (sum(ss.decay) + sqlc.arg(affinity_prior)::float8) - o.mean) AS delta
+    FROM story_signal ss
+    CROSS JOIN overall o
+    GROUP BY ss.kind, o.mean
+)
+INSERT INTO user_kind_affinity (user_id, kind, score, updated_at)
+SELECT sqlc.arg(user_id),
+    pk.kind,
+    GREATEST(-0.8::float8, LEAST(1.0::float8, pk.delta / (abs(pk.delta) + 2.0::float8)))::real,
+    sqlc.arg(as_of)::timestamptz
+FROM per_kind pk
+WHERE abs(pk.delta) >= 0.05;
 
 -- name: GetSharedStory :one
 -- The public preview behind shared links: only what a link preview shows, nothing user-specific.

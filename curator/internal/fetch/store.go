@@ -48,7 +48,8 @@ func storeStories(ctx context.Context, q *db.Queries, stories []Story, o storeOp
 		}
 		if found {
 			if err := q.TouchMergedStory(ctx, db.TouchMergedStoryParams{
-				ID: id, Importance: s.Importance, ActionRequired: s.ActionRequired, KeyPoints: s.KeyPoints,
+				ID: id, Importance: s.Importance, ActionRequired: s.ActionRequired, ActionNote: s.ActionNote,
+				KeyPoints: s.KeyPoints, ImageUrl: s.ImageURL, ImageWidth: s.ImageWidth, ImageHeight: s.ImageHeight,
 			}); err != nil {
 				return storeResult{}, fmt.Errorf("merge into story %d: %w", id, err)
 			}
@@ -62,7 +63,8 @@ func storeStories(ctx context.Context, q *db.Queries, stories []Story, o storeOp
 				Title: s.Title, Summary: s.Summary, BodyMd: s.BodyMD,
 				Kind: s.Kind, Severity: s.Severity, Importance: s.Importance,
 				PublishedAt: s.PublishedAt, DedupeKeys: keys, Model: o.model, PromptVersion: o.promptVer, Countries: s.Countries,
-				KeyPoints: s.KeyPoints, ActionRequired: s.ActionRequired,
+				KeyPoints: s.KeyPoints, ActionRequired: s.ActionRequired, ActionNote: s.ActionNote,
+				ImageUrl: s.ImageURL, ImageWidth: s.ImageWidth, ImageHeight: s.ImageHeight,
 			})
 			if err != nil {
 				return storeResult{}, fmt.Errorf("insert story %q: %w", s.Title, err)

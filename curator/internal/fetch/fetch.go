@@ -37,6 +37,7 @@ type Runner interface {
 type Fetcher struct {
 	pool   *pgxpool.Pool
 	claude Runner
+	images ImageFetcher
 	cfg    config.Config
 	now    func() time.Time
 	// band limits a run to the topics ranked inside it; the zero Band is every topic.
@@ -47,7 +48,14 @@ type Fetcher struct {
 
 // New returns a fetcher that writes to pool.
 func New(pool *pgxpool.Pool, runner Runner, cfg config.Config) *Fetcher {
-	return &Fetcher{pool: pool, claude: runner, cfg: cfg, now: time.Now}
+	return &Fetcher{pool: pool, claude: runner, images: newHTTPImageFetcher(), cfg: cfg, now: time.Now}
+}
+
+// WithImageFetcher overrides how lead photos are resolved for fetched stories (nil disables image
+// enrichment).
+func (f *Fetcher) WithImageFetcher(images ImageFetcher) *Fetcher {
+	f.images = images
+	return f
 }
 
 // WithBand limits the fetcher's runs to the topics ranked inside b (see Rank) and returns it.
@@ -393,6 +401,8 @@ func (f *Fetcher) runGroup(ctx context.Context, g Group, cat catalog) (groupResu
 	kept := slices.DeleteFunc(stories, func(s Story) bool { return int(s.Importance) < g.MinImportance })
 	belowFloor := len(stories) - len(kept)
 	stories = kept
+
+	f.enrichImages(ctx, stories)
 
 	f.storeMu.Lock()
 	defer f.storeMu.Unlock()

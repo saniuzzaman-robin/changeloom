@@ -80,6 +80,18 @@ data class PutCountryRequest(
 data class RecordViewsRequest(val ids: List<Long>)
 
 @Serializable
+data class StorySignal(
+    @SerialName("story_id") val storyId: Long,
+    val opened: Boolean? = null,
+    @SerialName("dwell_ms") val dwellMs: Int? = null,
+    @SerialName("source_clicked") val sourceClicked: Boolean? = null,
+    val shared: Boolean? = null,
+)
+
+@Serializable
+data class RecordSignalsRequest(val signals: List<StorySignal>)
+
+@Serializable
 data class SyncBookmarksRequest(val add: List<Long>, val remove: List<Long>)
 
 @Serializable
@@ -95,12 +107,20 @@ data class StorySummary(
     @SerialName("is_read") val isRead: Boolean,
     @SerialName("read_at") val readAt: String? = null,
     @SerialName("is_bookmarked") val isBookmarked: Boolean = false,
-    /** Timeline only: `followed`, `profession`, `related` or `explore`; null elsewhere. */
+    /** Timeline only: `followed`, `affinity`, `profession`, `related`, `headline` or `explore`; null elsewhere. */
     val match: String? = null,
+    /** Timeline only: short reason hint for non-followed recommended stories (e.g. a related topic name). */
+    @SerialName("match_reason") val matchReason: String? = null,
     /** Up to 3 short takeaways; empty when the story has none or the server predates them. */
     @SerialName("key_points") val keyPoints: List<String> = emptyList(),
     /** Readers must upgrade, migrate or patch. */
     @SerialName("action_required") val actionRequired: Boolean = false,
+    /** Concise single-sentence action callout when [actionRequired] is true. */
+    @SerialName("action_note") val actionNote: String? = null,
+    /** Verified HTTPS article photo URL extracted from the source; null when unavailable. */
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("image_width") val imageWidth: Int? = null,
+    @SerialName("image_height") val imageHeight: Int? = null,
     /**
      * Timeline only: the story was on screen before the page's time, on any device. Lists that don't send it (and
      * older servers) default to true, so nothing is marked new there.
@@ -130,6 +150,10 @@ data class Story(
     @SerialName("is_bookmarked") val isBookmarked: Boolean = false,
     @SerialName("key_points") val keyPoints: List<String> = emptyList(),
     @SerialName("action_required") val actionRequired: Boolean = false,
+    @SerialName("action_note") val actionNote: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("image_width") val imageWidth: Int? = null,
+    @SerialName("image_height") val imageHeight: Int? = null,
     /** The release this story is about (e.g. "1.25.0"); null when it has none. */
     val version: String? = null,
     /** Other recent stories about the same project or CVE, newest first; empty when there are none. */

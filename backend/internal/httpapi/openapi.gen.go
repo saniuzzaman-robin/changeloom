@@ -324,6 +324,9 @@ type SharedStory struct {
 
 // Story defines model for Story.
 type Story struct {
+	// ActionNote Concise action callout (upgrade, patch, or migrate) when action_required is true.
+	ActionNote *string `json:"action_note,omitempty"`
+
 	// ActionRequired Readers must upgrade, migrate or patch something because of this story.
 	ActionRequired *bool `json:"action_required,omitempty"`
 
@@ -331,20 +334,32 @@ type Story struct {
 	AddedAt *time.Time `json:"added_at,omitempty"`
 
 	// BodyMd Markdown body.
-	BodyMd       string `json:"body_md"`
-	Id           int64  `json:"id"`
-	Importance   int    `json:"importance"`
-	IsBookmarked bool   `json:"is_bookmarked"`
-	IsRead       bool   `json:"is_read"`
+	BodyMd string `json:"body_md"`
+	Id     int64  `json:"id"`
+
+	// ImageHeight Natural pixel height of image_url, when known.
+	ImageHeight *int `json:"image_height,omitempty"`
+
+	// ImageUrl Verified HTTPS article photo URL extracted from the story's source; absent when unavailable.
+	ImageUrl *string `json:"image_url,omitempty"`
+
+	// ImageWidth Natural pixel width of image_url, when known.
+	ImageWidth   *int `json:"image_width,omitempty"`
+	Importance   int  `json:"importance"`
+	IsBookmarked bool `json:"is_bookmarked"`
+	IsRead       bool `json:"is_read"`
 
 	// KeyPoints Up to 3 short takeaways that add to the summary; empty when the story has none.
 	KeyPoints *[]string `json:"key_points,omitempty"`
 	Kind      StoryKind `json:"kind"`
 
 	// Match Timeline only: whether the story is in a followed topic, a topic of a story the user recently opened or saved, an area of one of the user's professions, a topic related to a followed one, an important story in a headline topic, or none of these (only important stories, unless the user has no interests). Clients must tolerate values added later.
-	Match       *StoryMatch `json:"match,omitempty"`
-	PublishedAt time.Time   `json:"published_at"`
-	ReadAt      *time.Time  `json:"read_at,omitempty"`
+	Match *StoryMatch `json:"match,omitempty"`
+
+	// MatchReason Timeline only: optional short human-readable hint explaining why a non-followed recommended story was surfaced (e.g. a related topic name).
+	MatchReason *string    `json:"match_reason,omitempty"`
+	PublishedAt time.Time  `json:"published_at"`
+	ReadAt      *time.Time `json:"read_at,omitempty"`
 
 	// Seen Timeline only: the story was on screen (POST /v1/stories/views) before the page's time, on any device. False marks a story that is new to the user.
 	Seen     *bool         `json:"seen,omitempty"`
@@ -367,6 +382,15 @@ type StoryMatch string
 // StoryKind defines model for StoryKind.
 type StoryKind string
 
+// StorySignal defines model for StorySignal.
+type StorySignal struct {
+	DwellMs       *int  `json:"dwell_ms,omitempty"`
+	Opened        *bool `json:"opened,omitempty"`
+	Shared        *bool `json:"shared,omitempty"`
+	SourceClicked *bool `json:"source_clicked,omitempty"`
+	StoryId       int64 `json:"story_id"`
+}
+
 // StorySource defines model for StorySource.
 type StorySource struct {
 	Name string `json:"name"`
@@ -375,24 +399,39 @@ type StorySource struct {
 
 // StorySummary defines model for StorySummary.
 type StorySummary struct {
+	// ActionNote Concise action callout (upgrade, patch, or migrate) when action_required is true.
+	ActionNote *string `json:"action_note,omitempty"`
+
 	// ActionRequired Readers must upgrade, migrate or patch something because of this story.
 	ActionRequired *bool `json:"action_required,omitempty"`
 
 	// AddedAt When Changeloom added the story, which can be days after published_at. Absent from older servers and from story threads.
-	AddedAt      *time.Time `json:"added_at,omitempty"`
-	Id           int64      `json:"id"`
-	Importance   int        `json:"importance"`
-	IsBookmarked bool       `json:"is_bookmarked"`
-	IsRead       bool       `json:"is_read"`
+	AddedAt *time.Time `json:"added_at,omitempty"`
+	Id      int64      `json:"id"`
+
+	// ImageHeight Natural pixel height of image_url, when known.
+	ImageHeight *int `json:"image_height,omitempty"`
+
+	// ImageUrl Verified HTTPS article photo URL extracted from the story's source; absent when unavailable.
+	ImageUrl *string `json:"image_url,omitempty"`
+
+	// ImageWidth Natural pixel width of image_url, when known.
+	ImageWidth   *int `json:"image_width,omitempty"`
+	Importance   int  `json:"importance"`
+	IsBookmarked bool `json:"is_bookmarked"`
+	IsRead       bool `json:"is_read"`
 
 	// KeyPoints Up to 3 short takeaways that add to the summary; empty when the story has none.
 	KeyPoints *[]string `json:"key_points,omitempty"`
 	Kind      StoryKind `json:"kind"`
 
 	// Match Timeline only: whether the story is in a followed topic, a topic of a story the user recently opened or saved, an area of one of the user's professions, a topic related to a followed one, an important story in a headline topic, or none of these (only important stories, unless the user has no interests). Clients must tolerate values added later.
-	Match       *StorySummaryMatch `json:"match,omitempty"`
-	PublishedAt time.Time          `json:"published_at"`
-	ReadAt      *time.Time         `json:"read_at,omitempty"`
+	Match *StorySummaryMatch `json:"match,omitempty"`
+
+	// MatchReason Timeline only: optional short human-readable hint explaining why a non-followed recommended story was surfaced (e.g. a related topic name).
+	MatchReason *string    `json:"match_reason,omitempty"`
+	PublishedAt time.Time  `json:"published_at"`
+	ReadAt      *time.Time `json:"read_at,omitempty"`
 
 	// Seen Timeline only: the story was on screen (POST /v1/stories/views) before the page's time, on any device. False marks a story that is new to the user.
 	Seen     *bool     `json:"seen,omitempty"`
@@ -407,24 +446,39 @@ type StorySummaryMatch string
 
 // StoryThreadItem defines model for StoryThreadItem.
 type StoryThreadItem struct {
+	// ActionNote Concise action callout (upgrade, patch, or migrate) when action_required is true.
+	ActionNote *string `json:"action_note,omitempty"`
+
 	// ActionRequired Readers must upgrade, migrate or patch something because of this story.
 	ActionRequired *bool `json:"action_required,omitempty"`
 
 	// AddedAt When Changeloom added the story, which can be days after published_at. Absent from older servers and from story threads.
-	AddedAt      *time.Time `json:"added_at,omitempty"`
-	Id           int64      `json:"id"`
-	Importance   int        `json:"importance"`
-	IsBookmarked bool       `json:"is_bookmarked"`
-	IsRead       bool       `json:"is_read"`
+	AddedAt *time.Time `json:"added_at,omitempty"`
+	Id      int64      `json:"id"`
+
+	// ImageHeight Natural pixel height of image_url, when known.
+	ImageHeight *int `json:"image_height,omitempty"`
+
+	// ImageUrl Verified HTTPS article photo URL extracted from the story's source; absent when unavailable.
+	ImageUrl *string `json:"image_url,omitempty"`
+
+	// ImageWidth Natural pixel width of image_url, when known.
+	ImageWidth   *int `json:"image_width,omitempty"`
+	Importance   int  `json:"importance"`
+	IsBookmarked bool `json:"is_bookmarked"`
+	IsRead       bool `json:"is_read"`
 
 	// KeyPoints Up to 3 short takeaways that add to the summary; empty when the story has none.
 	KeyPoints *[]string `json:"key_points,omitempty"`
 	Kind      StoryKind `json:"kind"`
 
 	// Match Timeline only: whether the story is in a followed topic, a topic of a story the user recently opened or saved, an area of one of the user's professions, a topic related to a followed one, an important story in a headline topic, or none of these (only important stories, unless the user has no interests). Clients must tolerate values added later.
-	Match       *StoryThreadItemMatch `json:"match,omitempty"`
-	PublishedAt time.Time             `json:"published_at"`
-	ReadAt      *time.Time            `json:"read_at,omitempty"`
+	Match *StoryThreadItemMatch `json:"match,omitempty"`
+
+	// MatchReason Timeline only: optional short human-readable hint explaining why a non-followed recommended story was surfaced (e.g. a related topic name).
+	MatchReason *string    `json:"match_reason,omitempty"`
+	PublishedAt time.Time  `json:"published_at"`
+	ReadAt      *time.Time `json:"read_at,omitempty"`
 
 	// Seen Timeline only: the story was on screen (POST /v1/stories/views) before the page's time, on any device. False marks a story that is new to the user.
 	Seen     *bool     `json:"seen,omitempty"`
@@ -579,6 +633,11 @@ type SearchStoriesParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RecordStorySignalsJSONBody defines parameters for RecordStorySignals.
+type RecordStorySignalsJSONBody struct {
+	Signals []StorySignal `json:"signals"`
+}
+
 // RecordStoryViewsJSONBody defines parameters for RecordStoryViews.
 type RecordStoryViewsJSONBody struct {
 	Ids []int64 `json:"ids"`
@@ -629,6 +688,9 @@ type PutMyProfessionsJSONRequestBody PutMyProfessionsJSONBody
 
 // PutMyTopicsJSONRequestBody defines body for PutMyTopics for application/json ContentType.
 type PutMyTopicsJSONRequestBody PutMyTopicsJSONBody
+
+// RecordStorySignalsJSONRequestBody defines body for RecordStorySignals for application/json ContentType.
+type RecordStorySignalsJSONRequestBody RecordStorySignalsJSONBody
 
 // RecordStoryViewsJSONRequestBody defines body for RecordStoryViews for application/json ContentType.
 type RecordStoryViewsJSONRequestBody RecordStoryViewsJSONBody
@@ -692,6 +754,9 @@ type ServerInterface interface {
 	// SearchStories Full-text search over all stories, newest first; titles also match fuzzily.
 	// (GET /v1/search)
 	SearchStories(w http.ResponseWriter, r *http.Request, params SearchStoriesParams)
+	// RecordStorySignals Record engagement signals (open, dwell, source click, share) for stories (idempotent).
+	// (POST /v1/stories/signals)
+	RecordStorySignals(w http.ResponseWriter, r *http.Request)
 	// RecordStoryViews Record stories that were visible in the user's feed (idempotent).
 	// (POST /v1/stories/views)
 	RecordStoryViews(w http.ResponseWriter, r *http.Request)
@@ -1096,6 +1161,20 @@ func (siw *ServerInterfaceWrapper) SearchStories(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SearchStories(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordStorySignals operation middleware
+func (siw *ServerInterfaceWrapper) RecordStorySignals(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordStorySignals(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1627,6 +1706,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/bookmarks", wrapper.ListBookmarks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/bookmarks/sync", wrapper.SyncBookmarks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/stories/views", wrapper.RecordStoryViews)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/stories/signals", wrapper.RecordStorySignals)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/stories/{id}/bookmark", wrapper.RemoveBookmark)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/stories/{id}/bookmark", wrapper.AddBookmark)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/topic-requests", wrapper.ListMyTopicRequests)

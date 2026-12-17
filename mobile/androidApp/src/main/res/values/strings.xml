@@ -138,6 +138,7 @@
     <string name="section_new">New for you</string>
     <string name="section_earlier">Earlier</string>
     <string name="suggested">Suggested</string>
+    <string name="recommended_because">Because of %1$s</string>
     <string name="headline">Headline</string>
     <string name="open_profile">Open profile</string>
     <string name="back_to_top">Back to top</string>
@@ -318,6 +319,9 @@
     <string name="more_about">You\'ll see more about %1$s</string>
     <string name="more_like_this_story">You\'ll see more like this</string>
     <string name="action_needed">Action needed</string>
+    <string name="action_needed_fallback">Review this update for required upgrades, patches or migrations.</string>
+    <string name="at_a_glance">At a glance</string>
+    <string name="earlier_on_this">Earlier on this</string>
     <string name="quick_take">Quick take</string>
     <string name="story_thread">Story thread</string>
     <string name="story_thread_current">This story</string>
