@@ -430,9 +430,6 @@ WITH history AS (
     UNION ALL
     SELECT ubo.story_id, ubo.created_at AS ts FROM user_story_boosts ubo
     WHERE ubo.user_id = sqlc.arg(user_id) AND ubo.created_at >= sqlc.arg(affinity_since)::timestamptz AND ubo.created_at < sqlc.arg(as_of)::timestamptz
-    UNION ALL
-    SELECT ur.story_id, ur.read_at AS ts FROM user_story_state ur
-    WHERE ur.user_id = sqlc.arg(user_id) AND ur.read_at >= sqlc.arg(affinity_since)::timestamptz AND ur.read_at < sqlc.arg(as_of)::timestamptz
 ), latest AS (
     SELECT h.story_id, max(h.ts) AS event_at FROM history h GROUP BY h.story_id
 ), story_signal AS (
@@ -448,7 +445,6 @@ WITH history AS (
                 + (CASE
                     WHEN sig.opened_at IS NOT NULL AND sig.dwell_ms >= 15000 THEN 2.5::float8
                     WHEN sig.opened_at IS NOT NULL THEN 1.2::float8
-                    WHEN ur.story_id IS NOT NULL AND sig.story_id IS NULL THEN 0.8::float8
                     ELSE 0.0
                   END)
                 + (CASE
