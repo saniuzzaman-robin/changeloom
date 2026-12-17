@@ -257,6 +257,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     implementation(libs.firebase.auth)
     implementation(libs.firebase.messaging)

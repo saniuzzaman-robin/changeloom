@@ -112,8 +112,8 @@ ORDER BY published_at DESC, id DESC
 LIMIT 1;
 
 -- name: InsertStory :one
-INSERT INTO stories (title, summary, body_md, kind, severity, importance, published_at, dedupe_keys, model, prompt_version, countries, key_points, action_required)
-VALUES (@title, @summary, @body_md, @kind, @severity, @importance, @published_at, @dedupe_keys, @model, @prompt_version, @countries::text[], @key_points::text[], @action_required)
+INSERT INTO stories (title, summary, body_md, kind, severity, importance, published_at, dedupe_keys, model, prompt_version, countries, key_points, action_required, action_note, image_url, image_width, image_height)
+VALUES (@title, @summary, @body_md, @kind, @severity, @importance, @published_at, @dedupe_keys, @model, @prompt_version, @countries::text[], @key_points::text[], @action_required, @action_note, @image_url, @image_width, @image_height)
 RETURNING id;
 
 -- name: AddStorySource :exec
@@ -128,11 +128,15 @@ ON CONFLICT DO NOTHING;
 
 -- name: TouchMergedStory :exec
 -- A merged item raises the story's importance, makes it action-required when either is, fills in
--- key points when the story has none and marks it for the next sync.
+-- missing key points, action note, or image, and marks it for the next sync.
 UPDATE stories
 SET importance = GREATEST(importance, @importance::smallint),
     action_required = action_required OR @action_required::boolean,
+    action_note = COALESCE(action_note, @action_note),
     key_points = CASE WHEN cardinality(key_points) = 0 THEN @key_points::text[] ELSE key_points END,
+    image_url = COALESCE(image_url, @image_url),
+    image_width = CASE WHEN image_url IS NULL THEN @image_width ELSE image_width END,
+    image_height = CASE WHEN image_url IS NULL THEN @image_height ELSE image_height END,
     updated_at = now()
 WHERE id = @id;
 

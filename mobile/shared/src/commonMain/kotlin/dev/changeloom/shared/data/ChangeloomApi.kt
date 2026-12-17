@@ -140,6 +140,14 @@ class ChangeloomApi(
             setBody(RecordViewsRequest(ids))
         }.checkSuccess()
 
+    /** Records engagement signals (open, dwell, source click, share) for stories; idempotent on the server. */
+    suspend fun recordStorySignals(signals: List<StorySignal>) =
+        client.post("v1/stories/signals") {
+            authorize()
+            contentType(ContentType.Application.Json)
+            setBody(RecordSignalsRequest(signals))
+        }.checkSuccess()
+
     /** Applies bookmark additions and removals in one call (at most [MAX_VIEW_IDS] ids per list); idempotent on the server. */
     suspend fun syncBookmarks(add: List<Long>, remove: List<Long>) =
         client.post("v1/bookmarks/sync") {
@@ -252,6 +260,7 @@ class ChangeloomApi(
     companion object {
         const val TIMELINE_PAGE_SIZE = 20
         const val MAX_VIEW_IDS = 100
+        const val MAX_SIGNAL_IDS = 50
         const val APP_CHECK_HEADER = "X-Firebase-AppCheck"
         const val REQUEST_TIMEOUT_MS = 15_000L
         const val CONNECT_TIMEOUT_MS = 10_000L

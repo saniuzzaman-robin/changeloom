@@ -71,6 +71,7 @@ func (s *Server) setBookmark(w http.ResponseWriter, r *http.Request, id StoryID,
 		writeError(w, http.StatusNotFound, "not_found", "story not found")
 		return
 	}
+	s.invalidateUserAffinity(r.Context(), user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -101,6 +102,9 @@ func (s *Server) SyncBookmarks(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, "remove bookmarks", err)
 			return
 		}
+	}
+	if len(body.Add) > 0 || len(body.Remove) > 0 {
+		s.invalidateUserAffinity(r.Context(), user.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -137,7 +141,8 @@ func (s *Server) ListBookmarks(w http.ResponseWriter, r *http.Request, params Li
 			Id: row.ID, Title: row.Title, Summary: row.Summary, Kind: StoryKind(row.Kind), Severity: (*Severity)(row.Severity),
 			Importance: int(row.Importance), PublishedAt: row.PublishedAt, AddedAt: &row.AddedAt, Topics: row.Topics,
 			IsRead: row.ReadAt != nil, ReadAt: row.ReadAt, IsBookmarked: true,
-			KeyPoints: &row.KeyPoints, ActionRequired: &row.ActionRequired,
+			KeyPoints: &row.KeyPoints, ActionRequired: &row.ActionRequired, ActionNote: row.ActionNote,
+			ImageUrl: row.ImageUrl, ImageWidth: optionalInt16(row.ImageWidth), ImageHeight: optionalInt16(row.ImageHeight),
 		}
 	}
 	writeStoryPage(w, items, next)
@@ -189,7 +194,8 @@ func (s *Server) SearchStories(w http.ResponseWriter, r *http.Request, params Se
 			Id: row.ID, Title: row.Title, Summary: row.Summary, Kind: StoryKind(row.Kind), Severity: (*Severity)(row.Severity),
 			Importance: int(row.Importance), PublishedAt: row.PublishedAt, AddedAt: &row.AddedAt, Topics: row.Topics,
 			IsRead: row.ReadAt != nil, ReadAt: row.ReadAt, IsBookmarked: row.IsBookmarked,
-			KeyPoints: &row.KeyPoints, ActionRequired: &row.ActionRequired,
+			KeyPoints: &row.KeyPoints, ActionRequired: &row.ActionRequired, ActionNote: row.ActionNote,
+			ImageUrl: row.ImageUrl, ImageWidth: optionalInt16(row.ImageWidth), ImageHeight: optionalInt16(row.ImageHeight),
 		}
 	}
 	writeStoryPage(w, items, next)

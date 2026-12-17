@@ -137,8 +137,8 @@ func (q *Queries) FinishFetchRun(ctx context.Context, arg FinishFetchRunParams) 
 }
 
 const insertStory = `-- name: InsertStory :one
-INSERT INTO stories (title, summary, body_md, kind, severity, importance, published_at, dedupe_keys, model, prompt_version, countries, key_points, action_required)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13)
+INSERT INTO stories (title, summary, body_md, kind, severity, importance, published_at, dedupe_keys, model, prompt_version, countries, key_points, action_required, action_note, image_url, image_width, image_height)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13, $14, $15, $16, $17)
 RETURNING id
 `
 
@@ -156,6 +156,10 @@ type InsertStoryParams struct {
 	Countries      []string
 	KeyPoints      []string
 	ActionRequired bool
+	ActionNote     *string
+	ImageUrl       *string
+	ImageWidth     *int16
+	ImageHeight    *int16
 }
 
 func (q *Queries) InsertStory(ctx context.Context, arg InsertStoryParams) (int64, error) {
@@ -173,6 +177,10 @@ func (q *Queries) InsertStory(ctx context.Context, arg InsertStoryParams) (int64
 		arg.Countries,
 		arg.KeyPoints,
 		arg.ActionRequired,
+		arg.ActionNote,
+		arg.ImageUrl,
+		arg.ImageWidth,
+		arg.ImageHeight,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -458,25 +466,37 @@ const touchMergedStory = `-- name: TouchMergedStory :exec
 UPDATE stories
 SET importance = GREATEST(importance, $1::smallint),
     action_required = action_required OR $2::boolean,
-    key_points = CASE WHEN cardinality(key_points) = 0 THEN $3::text[] ELSE key_points END,
+    action_note = COALESCE(action_note, $3),
+    key_points = CASE WHEN cardinality(key_points) = 0 THEN $4::text[] ELSE key_points END,
+    image_url = COALESCE(image_url, $5),
+    image_width = CASE WHEN image_url IS NULL THEN $6 ELSE image_width END,
+    image_height = CASE WHEN image_url IS NULL THEN $7 ELSE image_height END,
     updated_at = now()
-WHERE id = $4
+WHERE id = $8
 `
 
 type TouchMergedStoryParams struct {
 	Importance     int16
 	ActionRequired bool
+	ActionNote     *string
 	KeyPoints      []string
+	ImageUrl       *string
+	ImageWidth     *int16
+	ImageHeight    *int16
 	ID             int64
 }
 
 // A merged item raises the story's importance, makes it action-required when either is, fills in
-// key points when the story has none and marks it for the next sync.
+// missing key points, action note, or image, and marks it for the next sync.
 func (q *Queries) TouchMergedStory(ctx context.Context, arg TouchMergedStoryParams) error {
 	_, err := q.db.Exec(ctx, touchMergedStory,
 		arg.Importance,
 		arg.ActionRequired,
+		arg.ActionNote,
 		arg.KeyPoints,
+		arg.ImageUrl,
+		arg.ImageWidth,
+		arg.ImageHeight,
 		arg.ID,
 	)
 	return err

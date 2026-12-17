@@ -520,6 +520,27 @@ paths:
         "204": {description: Recorded.}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /v1/stories/signals:
+    post:
+      operationId: recordStorySignals
+      summary: Record engagement signals (open, dwell, source click, share) for stories (idempotent).
+      description: Upserts per-story engagement signals used to personalize the user's timeline. Unknown ids are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signals]
+              properties:
+                signals:
+                  type: array
+                  maxItems: 50
+                  items: {$ref: "#/components/schemas/StorySignal"}
+      responses:
+        "204": {description: Recorded.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /v1/stories/{id}/bookmark:
     parameters:
       - $ref: "#/components/parameters/StoryID"
@@ -775,6 +796,18 @@ components:
         action_required:
           type: boolean
           description: Readers must upgrade, migrate or patch something because of this story.
+        action_note:
+          type: string
+          description: Concise action callout (upgrade, patch, or migrate) when action_required is true.
+        image_url:
+          type: string
+          description: Verified HTTPS article photo URL extracted from the story's source; absent when unavailable.
+        image_width:
+          type: integer
+          description: Natural pixel width of image_url, when known.
+        image_height:
+          type: integer
+          description: Natural pixel height of image_url, when known.
         seen:
           type: boolean
           description: >
@@ -789,6 +822,20 @@ components:
             a followed one, an important story in a headline topic, or none of these (only
             important stories, unless the user has no interests). Clients must tolerate values
             added later.
+        match_reason:
+          type: string
+          description: >
+            Timeline only: optional short human-readable hint explaining why a non-followed
+            recommended story was surfaced (e.g. a related topic name).
+    StorySignal:
+      type: object
+      required: [story_id]
+      properties:
+        story_id: {type: integer, format: int64}
+        opened: {type: boolean}
+        dwell_ms: {type: integer, minimum: 0, maximum: 300000}
+        source_clicked: {type: boolean}
+        shared: {type: boolean}
     TopicRequest:
       type: object
       required: [id, text, status, created_at]

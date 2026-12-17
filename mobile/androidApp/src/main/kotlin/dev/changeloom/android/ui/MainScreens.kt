@@ -179,6 +179,7 @@ import dev.changeloom.android.ui.components.SecondaryButton
 import dev.changeloom.android.ui.components.SeverityDot
 import dev.changeloom.android.ui.components.SkeletonBlock
 import dev.changeloom.android.ui.components.StatusBanner
+import dev.changeloom.android.ui.components.StoryImage
 import dev.changeloom.android.ui.components.TextAction
 import dev.changeloom.android.ui.components.TopicChip
 import dev.changeloom.android.ui.components.enter
@@ -1185,14 +1186,25 @@ internal fun StoryCard(
                 if (!story.seen && !story.isRead) NewDot(Modifier.padding(start = 8.dp))
                 // Only the timeline sets `match`; followed stories need no label.
                 if (story.match != null && story.match != "followed") {
+                    val label = story.matchReason?.takeIf { it.isNotBlank() }?.let {
+                        stringResource(R.string.recommended_because, it)
+                    } ?: stringResource(if (story.match == "headline") R.string.headline else R.string.suggested)
                     Eyebrow(
-                        stringResource(if (story.match == "headline") R.string.headline else R.string.suggested),
+                        label,
                         Modifier.padding(start = 8.dp),
                         color = c.accentText,
                     )
                 }
                 SeverityDot(story.severity, Modifier.padding(start = 2.dp))
                 if (story.actionRequired) ActionPill(Modifier.padding(start = 4.dp), compact = true)
+            }
+            if (!story.imageUrl.isNullOrBlank()) {
+                StoryImage(
+                    imageUrl = story.imageUrl,
+                    contentDescription = null,
+                    modifier = Modifier.padding(top = 10.dp, end = 12.dp),
+                    shape = Radius.md,
+                )
             }
             Spacer(Modifier.height(10.dp))
             Text(

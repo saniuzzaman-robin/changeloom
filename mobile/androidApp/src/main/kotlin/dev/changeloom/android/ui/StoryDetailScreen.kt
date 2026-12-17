@@ -3,6 +3,7 @@ package dev.changeloom.android.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -44,18 +45,28 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MarkEmailUnread
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotInterested
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,19 +95,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.changeloom.android.BuildConfig
 import dev.changeloom.android.R
 import dev.changeloom.android.telemetry.AppLog
-import dev.changeloom.android.ui.components.ActionPill
 import dev.changeloom.android.ui.components.BannerTone
 import dev.changeloom.android.ui.components.EmptyState
 import dev.changeloom.android.ui.components.Eyebrow
-import dev.changeloom.android.ui.components.GlassCard
-import dev.changeloom.android.ui.components.ImportanceMeter
 import dev.changeloom.android.ui.components.KeyPoints
 import dev.changeloom.android.ui.components.KindPill
 import dev.changeloom.android.ui.components.PrimaryButton
-import dev.changeloom.android.ui.components.SeverityDot
 import dev.changeloom.android.ui.components.ScreenBackdrop
+import dev.changeloom.android.ui.components.SeverityDot
 import dev.changeloom.android.ui.components.SkeletonBlock
 import dev.changeloom.android.ui.components.StatusBanner
+import dev.changeloom.android.ui.components.StoryImage
 import dev.changeloom.android.ui.components.TopicChip
 import dev.changeloom.android.ui.components.enter
 import dev.changeloom.android.ui.theme.ChangeloomTextStyles
@@ -119,14 +128,24 @@ import java.net.URISyntaxException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
+private val LONG_FORM_KINDS = setOf("article", "research", "policy")
+
 @Composable
 internal fun StoryDetailScreen(id: Long, onBack: () -> Unit, onOpenStory: (Long) -> Unit, paneMode: Boolean = false) {
     val vm: StoryDetailViewModel = koinViewModel(key = "story-$id") { parametersOf(id) }
     val state by vm.state.collectAsStateWithLifecycle()
     val cached by vm.cached.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    // The feed's copy shows the hero (and lands the shared title) before the full story loads. Read state only
-    // syncs for stories in the timeline, so the Read action is hidden for the rest.
+
+    // Report foreground reading dwell time when leaving the story so the ranker learns deep reads.
+    DisposableEffect(id) {
+        val startedAt = SystemClock.elapsedRealtime()
+        onDispose {
+            val dwellMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (dwellMs >= MIN_DWELL_MS) vm.recordDwell(dwellMs)
+        }
+    }
+
     StoryDetailContent(
         state = state,
         placeholder = cached,
@@ -140,6 +159,19 @@ internal fun StoryDetailScreen(id: Long, onBack: () -> Unit, onOpenStory: (Long)
         onShare = {
             context.shareStory(it)
             vm.shared()
+        },
+        onSourceOpen = { vm.sourceClicked() },
+        onMoreLikeThis = {
+            vm.moreLikeThis()
+            Toast.makeText(context, R.string.more_like_this_story, Toast.LENGTH_SHORT).show()
+        },
+        onNotInterested = if (cached != null) {
+            {
+                vm.notInterested()
+                onBack()
+            }
+        } else {
+            null
         },
     )
 }
@@ -156,6 +188,9 @@ internal fun StoryDetailContent(
     onToggleRead: () -> Unit,
     onShare: (Story) -> Unit,
     paneMode: Boolean = false,
+    onSourceOpen: () -> Unit = {},
+    onMoreLikeThis: (() -> Unit)? = null,
+    onNotInterested: (() -> Unit)? = null,
 ) {
     val c = ChangeloomTheme.colors
     val story = state.story
@@ -164,8 +199,9 @@ internal fun StoryDetailContent(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val thread = remember(story) { story?.let(::threadEntries).orEmpty() }
+    val topicName = LocalTopicName.current
+
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        // Fixed behind the page and the bars, tinted by the story's kind; the grid stays near the top for clean reading.
         ScreenBackdrop(Modifier.matchParentSize(), glow = hero?.let { kindColor(it.kind) } ?: c.primary, gridFade = DETAIL_GRID_FADE)
         if (hero == null && !state.loading) {
             EmptyState(
@@ -184,16 +220,58 @@ internal fun StoryDetailContent(
                     .verticalScroll(scroll),
             ) {
                 Column(Modifier.readableWidth()) {
-                    if (hero != null) DetailHero(hero) else HeroSkeleton()
+                    // Zone 1: Calm, focused header (optional 16:9 photo, kind + time, title).
+                    if (hero != null) {
+                        DetailHero(hero, showLoadingSummary = story == null && state.loading)
+                    } else {
+                        HeroSkeleton()
+                    }
+                    // Zone 2 & 3: Cohesive story body + quiet footer (sources, thread, topics).
                     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = Spacing.gutter)) {
                         when {
                             story != null -> {
+                                if (story.actionRequired) {
+                                    ActionCallout(
+                                        note = story.actionNote?.takeIf { it.isNotBlank() }
+                                            ?: stringResource(R.string.action_needed_fallback),
+                                        modifier = Modifier.padding(bottom = 20.dp).enter(LEDE_ENTER_DELAY),
+                                    )
+                                }
+                                if (story.kind in LONG_FORM_KINDS && story.keyPoints.isNotEmpty()) {
+                                    AtAGlanceCard(
+                                        points = story.keyPoints,
+                                        modifier = Modifier.padding(bottom = 20.dp).enter(LEDE_ENTER_DELAY),
+                                    )
+                                }
                                 MarkdownText(story.bodyMd, Modifier.enter(BODY_ENTER_DELAY))
-                                if (thread.isNotEmpty()) {
-                                    StoryThread(thread, onOpen = onOpenStory, Modifier.padding(top = 32.dp).enter(SOURCES_ENTER_DELAY))
+
+                                // Quiet footer: sources, optional thread, and topics.
+                                if (story.sources.isNotEmpty() || thread.isNotEmpty() || story.topics.isNotEmpty()) {
+                                    HorizontalDivider(Modifier.padding(top = 28.dp, bottom = 20.dp), color = c.line)
                                 }
                                 if (story.sources.isNotEmpty()) {
-                                    SourceList(story.sources, onOpen = { uriHandler.openOrToast(it, context) }, Modifier.padding(top = 32.dp).enter(SOURCES_ENTER_DELAY))
+                                    SourceChips(
+                                        sources = story.sources,
+                                        onOpen = { url ->
+                                            onSourceOpen()
+                                            uriHandler.openOrToast(url, context)
+                                        },
+                                        modifier = Modifier.enter(SOURCES_ENTER_DELAY),
+                                    )
+                                }
+                                if (thread.isNotEmpty()) {
+                                    StoryThread(
+                                        entries = thread,
+                                        onOpen = onOpenStory,
+                                        modifier = Modifier.padding(top = 24.dp).enter(SOURCES_ENTER_DELAY),
+                                    )
+                                }
+                                if (story.topics.isNotEmpty()) {
+                                    FlowRow(
+                                        Modifier.padding(top = 24.dp).enter(SOURCES_ENTER_DELAY),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) { story.topics.forEach { TopicChip(topicName(it)) } }
                                 }
                             }
                             state.loading -> BodySkeleton()
@@ -210,7 +288,16 @@ internal fun StoryDetailContent(
                 }
             }
         }
-        DetailTopBar(hero?.title, scroll, onBack, showBack = !paneMode, Modifier.align(Alignment.TopCenter))
+        DetailTopBar(
+            title = hero?.title,
+            scroll = scroll,
+            onBack = onBack,
+            showBack = !paneMode,
+            boosted = state.boosted,
+            onMoreLikeThis = if (story != null) onMoreLikeThis else null,
+            onNotInterested = if (story != null) onNotInterested else null,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         AnimatedVisibility(
             story != null,
             Modifier.align(Alignment.BottomCenter),
@@ -230,47 +317,82 @@ internal fun StoryDetailContent(
     }
 }
 
-/** Meta, the shared title, the summary as a lede, importance and topics; the backdrop behind it is the screen's. */
+/**
+ * Calm Zone 1 header: optional 16:9 photo, compact kind + time (+ high/critical severity only), and
+ * the shared title. Does not repeat the feed summary once the full story has loaded.
+ */
 @Composable
-private fun DetailHero(story: StorySummary) {
+private fun DetailHero(story: StorySummary, showLoadingSummary: Boolean) {
     val c = ChangeloomTheme.colors
-    val topicName = LocalTopicName.current
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(heroPadding())) {
-            Row(Modifier.enter(0), verticalAlignment = Alignment.CenterVertically) {
-                KindPill(story.kind)
-                if (story.severity != null) {
-                    SeverityDot(story.severity, Modifier.padding(start = 4.dp))
-                    Eyebrow(story.severity.orEmpty(), color = severityColor(story.severity))
-                }
-                if (story.actionRequired) ActionPill(Modifier.padding(start = 8.dp))
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(story.title, Modifier.sharedStoryTitle(story.id).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, color = c.fg)
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.enter(LEDE_ENTER_DELAY), verticalAlignment = Alignment.CenterVertically) {
-                Eyebrow(storyDates(story.publishedAt, story.addedAt), Modifier.weight(1f), maxLines = 2)
-                ImportanceMeter(story.importance, Modifier.padding(start = 12.dp))
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(story.summary, Modifier.enter(LEDE_ENTER_DELAY), style = MaterialTheme.typography.bodyLarge, color = c.fgMuted)
-            if (story.keyPoints.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Column(Modifier.enter(LEDE_ENTER_DELAY)) {
-                    Eyebrow(stringResource(R.string.quick_take), color = c.primaryText)
-                    Spacer(Modifier.height(8.dp))
-                    KeyPoints(story.keyPoints)
-                }
-            }
-            if (story.topics.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp))
-                FlowRow(
-                    Modifier.enter(META_ENTER_DELAY),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) { story.topics.forEach { TopicChip(topicName(it)) } }
+    val severity = story.severity
+    val showSeverity = severity == "high" || severity == "critical"
+    Column(Modifier.fillMaxWidth().padding(heroPadding())) {
+        if (!story.imageUrl.isNullOrBlank()) {
+            StoryImage(
+                imageUrl = story.imageUrl,
+                contentDescription = null,
+                modifier = Modifier.padding(bottom = 18.dp),
+                shape = Radius.lg,
+            )
+        }
+        Row(Modifier.enter(0), verticalAlignment = Alignment.CenterVertically) {
+            KindPill(story.kind)
+            Eyebrow(" · " + relativeTime(story.publishedAt), Modifier.weight(1f, fill = false))
+            if (showSeverity) {
+                SeverityDot(severity, Modifier.padding(start = 6.dp))
+                Eyebrow(severity.orEmpty(), color = severityColor(severity))
             }
         }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            story.title,
+            Modifier.sharedStoryTitle(story.id).semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium,
+            color = c.fg,
+        )
+        if (showLoadingSummary) {
+            Spacer(Modifier.height(12.dp))
+            Text(story.summary, style = MaterialTheme.typography.bodyLarge, color = c.fgMuted)
+        }
+    }
+}
+
+/** Single high-signal callout replacing separate Breaking / Action / Affected sections. */
+@Composable
+private fun ActionCallout(note: String, modifier: Modifier = Modifier) {
+    val c = ChangeloomTheme.colors
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(Radius.lg)
+            .background(c.amber.copy(alpha = 0.10f))
+            .border(1.dp, c.amber.copy(alpha = 0.35f), Radius.lg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Build, contentDescription = null, tint = c.amber, modifier = Modifier.size(15.dp))
+            Eyebrow(stringResource(R.string.action_needed), color = c.amber)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(note, style = MaterialTheme.typography.bodyMedium, color = c.fg)
+    }
+}
+
+/** Compact takeaways shown only on longer explainers (article / research / policy). */
+@Composable
+private fun AtAGlanceCard(points: List<String>, modifier: Modifier = Modifier) {
+    val c = ChangeloomTheme.colors
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(Radius.lg)
+            .background(c.surface)
+            .border(1.dp, c.line, Radius.lg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Eyebrow(stringResource(R.string.at_a_glance), color = c.primaryText)
+        Spacer(Modifier.height(8.dp))
+        KeyPoints(points)
     }
 }
 
@@ -283,7 +405,7 @@ private fun heroPadding(): PaddingValues {
         start = safe.calculateStartPadding(direction) + Spacing.gutter,
         end = safe.calculateEndPadding(direction) + Spacing.gutter,
         top = TOP_BAR_HEIGHT + 8.dp,
-        bottom = 28.dp,
+        bottom = 18.dp,
     )
 }
 
@@ -291,38 +413,44 @@ private fun heroPadding(): PaddingValues {
 private fun HeroSkeleton() {
     Column(Modifier.padding(heroPadding())) {
         SkeletonBlock(Modifier.width(96.dp).clip(Radius.pill), height = 22.dp)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
         SkeletonBlock(Modifier.fillMaxWidth(0.95f), height = 26.dp)
         Spacer(Modifier.height(8.dp))
         SkeletonBlock(Modifier.fillMaxWidth(0.7f), height = 26.dp)
-        Spacer(Modifier.height(16.dp))
-        SkeletonBlock(Modifier.fillMaxWidth())
-        Spacer(Modifier.height(6.dp))
-        SkeletonBlock(Modifier.fillMaxWidth(0.85f))
     }
 }
 
 @Composable
 private fun BodySkeleton() {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SkeletonBlock(Modifier.fillMaxWidth(0.5f), height = 20.dp)
-        Spacer(Modifier.height(4.dp))
         repeat(BODY_SKELETON_LINES) { i -> SkeletonBlock(Modifier.fillMaxWidth(if (i % 3 == 2) 0.7f else 1f)) }
     }
 }
 
 /**
- * Back button and, once the hero scrolls away, a glass bar with the title. The reading progress bar runs
- * along its bottom edge and is drawn straight from [scroll], so scrolling doesn't recompose.
+ * Back button, collapsed title on scroll, optional feedback overflow menu, and a 2dp reading
+ * progress bar drawn directly from [scroll] without recomposing.
  */
 @Composable
-private fun DetailTopBar(title: String?, scroll: ScrollState, onBack: () -> Unit, showBack: Boolean, modifier: Modifier = Modifier) {
+private fun DetailTopBar(
+    title: String?,
+    scroll: ScrollState,
+    onBack: () -> Unit,
+    showBack: Boolean,
+    boosted: Boolean,
+    onMoreLikeThis: (() -> Unit)?,
+    onNotInterested: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     val c = ChangeloomTheme.colors
     val brand = ChangeloomTheme.gradients.brandHorizontal
     val collapseAt = with(LocalDensity.current) { TITLE_COLLAPSE_OFFSET.toPx() }
     val scrolled by remember { derivedStateOf { scroll.value > 0 } }
     val collapsed by remember { derivedStateOf { scroll.value > collapseAt } }
     val glass by animateFloatAsState(if (scrolled) 1f else 0f, expoTween(), label = "topBarGlass")
+    var menuOpen by remember { mutableStateOf(false) }
+    val hasMenu = (!boosted && onMoreLikeThis != null) || onNotInterested != null
+
     Column(modifier.fillMaxWidth().drawBehind { drawRect(c.navGlass, alpha = glass) }) {
         Row(
             Modifier
@@ -344,20 +472,58 @@ private fun DetailTopBar(title: String?, scroll: ScrollState, onBack: () -> Unit
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), tint = c.fg, modifier = Modifier.size(20.dp))
                 }
             }
-            AnimatedVisibility(
-                collapsed && title != null,
-                Modifier.weight(1f),
-                enter = fadeIn(expoTween()) + slideInVertically(expoTween()) { it / 2 },
-                exit = fadeOut(expoTween(Durations.FAST)),
-            ) {
-                Text(
-                    title.orEmpty(),
-                    Modifier.padding(start = 14.dp, end = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = c.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Box(Modifier.weight(1f)) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = collapsed && title != null,
+                    enter = fadeIn(expoTween()) + slideInVertically(expoTween()) { it / 2 },
+                    exit = fadeOut(expoTween(Durations.FAST)),
+                ) {
+                    Text(
+                        title.orEmpty(),
+                        Modifier.padding(start = 14.dp, end = 8.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = c.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (hasMenu) {
+                Box {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(c.navGlass)
+                            .border(1.dp, c.line, CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.story_actions)) { menuOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.story_actions), tint = c.fg, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = c.elevated) {
+                        if (!boosted && onMoreLikeThis != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.more_like_this), color = c.fg) },
+                                onClick = {
+                                    menuOpen = false
+                                    onMoreLikeThis()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.ThumbUp, contentDescription = null, tint = c.fgMuted) },
+                            )
+                        }
+                        if (onNotInterested != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.not_interested), color = c.fg) },
+                                onClick = {
+                                    menuOpen = false
+                                    onNotInterested()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.NotInterested, contentDescription = null, tint = c.fgMuted) },
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(
@@ -373,28 +539,35 @@ private fun DetailTopBar(title: String?, scroll: ScrollState, onBack: () -> Unit
     }
 }
 
+/** Compact tappable source pills instead of heavy numbered cards. */
 @Composable
-private fun SourceList(sources: List<StorySource>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun SourceChips(sources: List<StorySource>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = ChangeloomTheme.colors
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Eyebrow(stringResource(R.string.sources_count, sources.size), heading = true)
-        sources.forEachIndexed { i, source ->
-            GlassCard(
-                Modifier.fillMaxWidth(),
-                onClick = { onOpen(source.url) },
-                shape = Radius.lg,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(32.dp).clip(Radius.md).background(c.primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("${i + 1}", style = ChangeloomTextStyles.code, color = c.primaryText) }
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(source.name, style = MaterialTheme.typography.titleSmall, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(hostOf(source.url), style = MaterialTheme.typography.bodySmall, color = c.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.open_source, source.name), tint = c.fgSubtle, modifier = Modifier.size(18.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            sources.forEach { source ->
+                Row(
+                    Modifier
+                        .clip(Radius.pill)
+                        .background(c.surface)
+                        .border(1.dp, c.line, Radius.pill)
+                        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_source, source.name)) { onOpen(source.url) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        source.name.ifBlank { hostOf(source.url) },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = c.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = c.fgSubtle, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -418,13 +591,13 @@ private fun instantOrNull(timestamp: String): Instant? = try {
     null
 }
 
-/** A vertical timeline of the project's stories: a rail of dots, each with version, date and title. */
+/** A compact vertical timeline of related stories for the same project or CVE. */
 @Composable
 private fun StoryThread(entries: List<ThreadEntry>, onOpen: (Long) -> Unit, modifier: Modifier = Modifier) {
     val c = ChangeloomTheme.colors
     Column(modifier) {
-        Eyebrow(stringResource(R.string.story_thread), heading = true)
-        Spacer(Modifier.height(10.dp))
+        Eyebrow(stringResource(R.string.earlier_on_this), heading = true)
+        Spacer(Modifier.height(8.dp))
         entries.forEachIndexed { i, entry ->
             val first = i == 0
             val last = i == entries.lastIndex
@@ -435,21 +608,20 @@ private fun StoryThread(entries: List<ThreadEntry>, onOpen: (Long) -> Unit, modi
                     .clip(Radius.md)
                     .then(
                         if (entry.current) {
-                            Modifier.background(c.primary.copy(alpha = 0.10f))
+                            Modifier.background(c.primary.copy(alpha = 0.08f))
                         } else {
                             Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_story)) { onOpen(entry.id) }
                         },
                     )
                     .drawBehind {
-                        // The rail runs through every dot, from the first entry's dot to the last one's.
                         val x = THREAD_RAIL_X.toPx()
                         val dotY = THREAD_DOT_Y.toPx()
                         val top = if (first) dotY else 0f
                         val bottom = if (last) dotY else size.height
                         if (bottom > top) drawLine(c.line, Offset(x, top), Offset(x, bottom), strokeWidth = 2.dp.toPx())
-                        drawCircle(dot, radius = (if (entry.current) 6.dp else 4.dp).toPx(), center = Offset(x, dotY))
+                        drawCircle(dot, radius = (if (entry.current) 5.dp else 3.5.dp).toPx(), center = Offset(x, dotY))
                     }
-                    .padding(start = THREAD_RAIL_X * 2, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(start = THREAD_RAIL_X * 2, end = 12.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -463,10 +635,10 @@ private fun StoryThread(entries: List<ThreadEntry>, onOpen: (Long) -> Unit, modi
                             Eyebrow(stringResource(R.string.story_thread_current), color = c.primaryText)
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         entry.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = if (entry.current) c.fg else c.fgMuted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -542,6 +714,10 @@ private fun Story.asSummary() = StorySummary(
     id, title, summary, kind, severity, importance, publishedAt, topics, isRead, readAt, isBookmarked,
     keyPoints = keyPoints,
     actionRequired = actionRequired,
+    actionNote = actionNote,
+    imageUrl = imageUrl,
+    imageWidth = imageWidth,
+    imageHeight = imageHeight,
     addedAt = addedAt,
 )
 
@@ -582,6 +758,8 @@ private fun previewStory(): Story = previewStories()[0].let {
     Story(
         it.id, it.title, it.summary, it.kind, it.severity, it.importance, it.publishedAt, it.topics,
         isRead = true, bodyMd = PREVIEW_MARKDOWN, isBookmarked = true,
+        actionRequired = true,
+        actionNote = "Upgrade to Kotlin 2.4.0 to enable K2 incremental build fixes.",
         version = "2.4.0",
         thread = listOf(
             StoryThreadItem(it.id + 100, "Kotlin 2.4.10 fixes K2 incremental builds", "release", publishedAt = Instant.now().toString(), version = "2.4.10"),
@@ -599,11 +777,11 @@ private fun DetailPreview(state: StoryDetailState, placeholder: StorySummary? = 
     state, placeholder, isRead, onBack = {}, onOpenStory = {}, onRetry = {}, onToggleSave = {}, onToggleRead = {}, onShare = {},
 )
 
-@Preview(name = "Detail, dark", heightDp = 1400)
+@Preview(name = "Detail, dark", heightDp = 1200)
 @Composable
 private fun DetailDark() = ChangeloomTheme(ThemeMode.Dark) { DetailPreview(StoryDetailState(loading = false, story = previewStory())) }
 
-@Preview(name = "Detail, light, not in timeline", heightDp = 1400)
+@Preview(name = "Detail, light, not in timeline", heightDp = 1200)
 @Composable
 private fun DetailLight() = ChangeloomTheme(ThemeMode.Light) {
     DetailPreview(StoryDetailState(loading = false, story = previewStory().copy(kind = "security", severity = "critical")), isRead = null)
@@ -622,15 +800,11 @@ private fun DetailErrorLight() = ChangeloomTheme(ThemeMode.Light) {
 private val TOP_BAR_HEIGHT = 56.dp
 private val ACTION_BAR_SPACE = 104.dp
 private val TITLE_COLLAPSE_OFFSET = 180.dp
-/** The detail backdrop's grid only reaches past the top bar, so it never sits behind the reading text. */
 private const val DETAIL_GRID_FADE = 0.3f
-// After the shared title has mostly landed (its expo tween covers most of the distance in ~250ms), so the lede
-// doesn't fade in under a title that is still moving.
-private const val LEDE_ENTER_DELAY = 260
-private const val META_ENTER_DELAY = 340
-private const val BODY_ENTER_DELAY = 400
-private const val SOURCES_ENTER_DELAY = 480
-private const val BODY_SKELETON_LINES = 7
-/** The thread rail's centre from the row's start, and its dots' centre from the row's top (level with the version line). */
+private const val LEDE_ENTER_DELAY = 220
+private const val BODY_ENTER_DELAY = 300
+private const val SOURCES_ENTER_DELAY = 380
+private const val BODY_SKELETON_LINES = 6
+private const val MIN_DWELL_MS = 1_500
 private val THREAD_RAIL_X = 12.dp
-private val THREAD_DOT_Y = 19.dp
+private val THREAD_DOT_Y = 17.dp

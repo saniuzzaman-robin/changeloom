@@ -24,7 +24,9 @@ const (
 	maxKeyPoints        = 3
 	maxKeyPointRunes    = 100
 	// maxKeyPointRepairRunes is the longest key point shortened to fit; a longer one is dropped.
-	maxKeyPointRepairRunes = 130
+	maxKeyPointRepairRunes  = 130
+	maxActionNoteRunes      = 160
+	maxActionNoteRepairRune = 220
 )
 
 // Allowed values, mirrored in the stories table's CHECK constraints ("none" means no severity).
@@ -45,6 +47,7 @@ type StoryOutput struct {
 	KeyPoints []string `json:"key_points"`
 	// ActionRequired is true when readers must upgrade, migrate or patch.
 	ActionRequired bool     `json:"action_required"`
+	ActionNote     string   `json:"action_note"`
 	BodyMD         string   `json:"body_md"`
 	Kind           string   `json:"kind"`
 	Severity       string   `json:"severity"`
@@ -77,6 +80,10 @@ type Story struct {
 	// KeyPoints are at most maxKeyPoints trimmed, distinct takeaways; never nil.
 	KeyPoints      []string
 	ActionRequired bool
+	ActionNote     *string
+	ImageURL       *string
+	ImageWidth     *int16
+	ImageHeight    *int16
 	BodyMD         string
 	Kind           string
 	Severity       *string
@@ -124,6 +131,7 @@ func validateStory(so StoryOutput, validTopics map[string]bool, now time.Time, m
 
 		KeyPoints:      normalizeKeyPoints(so.KeyPoints),
 		ActionRequired: so.ActionRequired,
+		ActionNote:     normalizeActionNote(so.ActionRequired, so.ActionNote),
 	}
 	if !slices.Contains(kinds, so.Kind) {
 		return Story{}, fmt.Errorf("invalid kind %q", so.Kind)
@@ -272,6 +280,22 @@ func normalizeKeyPoints(points []string) []string {
 		}
 	}
 	return out
+}
+
+// normalizeActionNote keeps a concise action callout only when actionRequired is true.
+func normalizeActionNote(actionRequired bool, note string) *string {
+	if !actionRequired {
+		return nil
+	}
+	note = strings.Join(strings.Fields(note), " ")
+	n := utf8.RuneCountInString(note)
+	switch {
+	case note == "", n > maxActionNoteRepairRune:
+		return nil
+	case n > maxActionNoteRunes:
+		note = shorten(note, maxActionNoteRunes)
+	}
+	return &note
 }
 
 // shorten cuts text to limit characters at a word boundary and ends it with an ellipsis. The

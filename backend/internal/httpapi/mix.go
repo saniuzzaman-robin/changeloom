@@ -7,13 +7,19 @@ import (
 	"github.com/saniuzzaman-robin/changeloom/backend/internal/db"
 )
 
-// mixPage re-orders one timeline page so that at most mix.MaxTopicRun stories in a row share a
-// root topic. Each slot takes the highest-ranked remaining story that keeps the limit, or the
-// highest-ranked one when none does, so a page that can't be spread keeps its order. Read stories, unread followed-topic
-// stories and the other unread stories are mixed separately and stay in their sections. The page's set of stories never changes, so the cursor
-// taken from the ranked page stays valid.
+// discoveryStride places at most 1 non-followed discovery story after every 4 followed stories
+// (~15–20% of the feed), and never at slot 0 when followed stories are available.
+const discoveryStride = 4
+
+// mixPage re-orders one timeline page so that:
+//  1. At most mix.MaxTopicRun stories in a row share a root topic, where the page allows it.
+//  2. Unread discovery stories (tier != tierFollowed) are interleaved gently (~1 per 4 followed
+//     stories) and never occupy slot 0 when unread followed stories are present.
+//  3. Read stories stay in their own section at the end.
+//
+// The page's set of stories never changes, so the cursor taken from the ranked page stays valid.
 func mixPage(rows []db.ListTimelineRow, mix TimelineMix) []db.ListTimelineRow {
-	if len(rows) < 2 || mix.MaxTopicRun < 1 {
+	if len(rows) < 2 {
 		return rows
 	}
 	out := make([]db.ListTimelineRow, 0, len(rows))
@@ -28,9 +34,9 @@ func mixPage(rows []db.ListTimelineRow, mix TimelineMix) []db.ListTimelineRow {
 	return out
 }
 
-// sameSection reports whether a and b are ranked in the same section of the timeline.
+// sameSection keeps unread stories together (followed + discovery) and read stories separate.
 func sameSection(a, b db.ListTimelineRow) bool {
-	return (a.ReadAt != nil) == (b.ReadAt != nil) && (a.Tier == tierFollowed) == (b.Tier == tierFollowed)
+	return (a.ReadAt != nil) == (b.ReadAt != nil)
 }
 
 func mixSection(rows []db.ListTimelineRow, mix TimelineMix) []db.ListTimelineRow {
@@ -41,21 +47,48 @@ func mixSection(rows []db.ListTimelineRow, mix TimelineMix) []db.ListTimelineRow
 		roots[r.ID] = rootTopics(r.Topics)
 	}
 	out := make([]db.ListTimelineRow, 0, len(rows))
+	followedSinceDiscovery := 0
 	for len(remaining) > 0 {
-		pick := 0
+		hasFollowed := slices.ContainsFunc(remaining, func(r db.ListTimelineRow) bool { return r.Tier == tierFollowed })
+		allowDiscovery := !hasFollowed || (len(out) > 0 && followedSinceDiscovery >= discoveryStride)
+
+		pick := -1
+		// First pass: satisfy both discovery cadence and root-topic run limit.
 		for i, r := range remaining {
+			if r.Tier != tierFollowed && !allowDiscovery {
+				continue
+			}
 			if fitsMix(out, r, roots, mix) {
 				pick = i
 				break
 			}
 		}
-		out = append(out, remaining[pick])
+		// Second pass: relax root-topic run limit while still respecting discovery cadence.
+		if pick == -1 {
+			for i, r := range remaining {
+				if r.Tier != tierFollowed && !allowDiscovery {
+					continue
+				}
+				pick = i
+				break
+			}
+		}
+		if pick == -1 {
+			pick = 0
+		}
+		chosen := remaining[pick]
+		out = append(out, chosen)
 		remaining = append(remaining[:pick], remaining[pick+1:]...)
+		if chosen.Tier == tierFollowed {
+			followedSinceDiscovery++
+		} else {
+			followedSinceDiscovery = 0
+		}
 	}
 	return out
 }
 
-// fitsMix reports whether r can follow placed without breaking a limit.
+// fitsMix reports whether r can follow placed without breaking the root-topic run limit.
 func fitsMix(placed []db.ListTimelineRow, r db.ListTimelineRow, roots map[int64][]string, mix TimelineMix) bool {
 	if mix.MaxTopicRun < 1 || len(placed) < mix.MaxTopicRun {
 		return true

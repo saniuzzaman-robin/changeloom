@@ -227,27 +227,32 @@ func TestTimelineTiers(t *testing.T) {
 	followed := e.insertStory("followed", now.Add(-3*time.Hour), "languages/go")
 	child := e.insertStory("followed child", now.Add(-4*time.Hour), "cloud/docker")
 	mixed := e.insertStory("followed and other", now.Add(-6*time.Hour), "web/react", "languages/go")
-	e.insertStory("relation neighbour", now.Add(-2*time.Hour), "databases/postgres")
+	neighbour := e.insertStory("relation neighbour", now.Add(-2*time.Hour), "databases/postgres")
 	e.insertStory("ancestor", now.Add(-5*time.Hour), "languages")
 	e.insertStory("sibling", now.Add(-1*time.Hour), "languages/rust")
 
 	e.follow(aliceToken, "languages/go", "cloud")
 	e.relate("databases/postgres", "languages/go")
 
-	// Only stories of a followed topic (or a descendant) show up: neighbours, ancestors and siblings don't.
+	// Followed topics (and their descendants) lead, followed by high-importance related discovery
+	// stories; unrelated ancestors and siblings without affinity stay out.
 	got := e.timeline(aliceToken, 50, "").Items
-	want := []int64{followed, child, mixed}
+	want := []int64{followed, child, mixed, neighbour}
 	if !slices.Equal(ids(got), want) {
 		t.Fatalf("timeline order = %v, want %v", ids(got), want)
 	}
 	for _, it := range got {
-		if it.Match == nil || *it.Match != httpapi.StorySummaryMatchFollowed {
-			t.Errorf("story %d (%s): match = %v, want followed", it.Id, it.Title, it.Match)
+		wantMatch := httpapi.StorySummaryMatchFollowed
+		if it.Id == neighbour {
+			wantMatch = httpapi.StorySummaryMatchRelated
+		}
+		if it.Match == nil || *it.Match != wantMatch {
+			t.Errorf("story %d (%s): match = %v, want %s", it.Id, it.Title, it.Match, wantMatch)
 		}
 	}
 
 	e.markRead(aliceToken, followed)
-	if got := ids(e.timeline(aliceToken, 50, "").Items); !slices.Equal(got, []int64{child, mixed, followed}) {
+	if got := ids(e.timeline(aliceToken, 50, "").Items); !slices.Equal(got, []int64{child, mixed, neighbour, followed}) {
 		t.Fatalf("timeline after read = %v", got)
 	}
 }

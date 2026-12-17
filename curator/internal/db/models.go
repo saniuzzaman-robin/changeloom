@@ -96,6 +96,10 @@ type Story struct {
 	Countries      []string
 	KeyPoints      []string
 	ActionRequired bool
+	ImageUrl       *string
+	ImageWidth     *int16
+	ImageHeight    *int16
+	ActionNote     *string
 }
 
 type StorySource struct {
@@ -179,17 +183,25 @@ type TopicStat struct {
 }
 
 type User struct {
-	ID          int64
-	FirebaseUid string
-	Email       *string
-	CreatedAt   time.Time
-	Country     *string
+	ID                 int64
+	FirebaseUid        string
+	Email              *string
+	CreatedAt          time.Time
+	Country            *string
+	AffinityComputedAt *time.Time
 }
 
 type UserBookmark struct {
 	UserID    int64
 	StoryID   int64
 	CreatedAt time.Time
+}
+
+type UserKindAffinity struct {
+	UserID    int64
+	Kind      string
+	Score     float32
+	UpdatedAt time.Time
 }
 
 type UserProfession struct {
@@ -209,6 +221,16 @@ type UserStoryDismissal struct {
 	DismissedAt time.Time
 }
 
+type UserStorySignal struct {
+	UserID          int64
+	StoryID         int64
+	OpenedAt        *time.Time
+	DwellMs         int32
+	SourceClickedAt *time.Time
+	SharedAt        *time.Time
+	UpdatedAt       time.Time
+}
+
 type UserStoryState struct {
 	UserID  int64
 	StoryID int64
@@ -218,6 +240,13 @@ type UserStoryState struct {
 type UserTopic struct {
 	UserID  int64
 	TopicID int64
+}
+
+type UserTopicAffinity struct {
+	UserID    int64
+	TopicID   int64
+	Score     float32
+	UpdatedAt time.Time
 }
 
 type UserTopicMute struct {

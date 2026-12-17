@@ -2,6 +2,11 @@ package dev.changeloom.android
 
 import android.app.Application
 import android.os.StrictMode
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import dev.changeloom.android.ads.AdsConfig
 import dev.changeloom.android.ads.ConsentManager
 import dev.changeloom.android.ads.NativeAdRepository
@@ -52,7 +57,7 @@ import kotlin.time.TimeSource
 private const val HTTP_CACHE_DIR = "http"
 private const val HTTP_CACHE_BYTES = 10L * 1024 * 1024
 
-class ChangeloomApp : Application() {
+class ChangeloomApp : Application(), SingletonImageLoader.Factory {
     /**
      * One client for the api and the avatar: a shared connection pool, and a disk cache that serves what the server
      * marks cacheable (`/v1/topics`, the profile photo); `no-store` responses are never stored. Built on first use.
@@ -101,11 +106,17 @@ class ChangeloomApp : Application() {
                     viewModelOf(::ProfileViewModel)
                     viewModelOf(::SearchViewModel)
                     viewModelOf(::BookmarksViewModel)
-                    viewModel { (id: Long) -> StoryDetailViewModel(id, get(), get(), get(), get(), get()) }
+                    viewModel { (id: Long) -> StoryDetailViewModel(id, get(), get(), get(), get(), get(), get()) }
                 },
             )
         }
     }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { httpClient })) }
+            .crossfade(true)
+            .build()
 
     /** Debug only: logs main-thread disk/network access and leaked resources (tag StrictMode). */
     private fun enableStrictMode() {
