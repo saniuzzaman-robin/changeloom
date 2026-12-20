@@ -105,7 +105,7 @@ jobs:
           opts=(-i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o "UserKnownHostsFile=$dir/known_hosts" -o ConnectTimeout=20)
           remote="$VPS_USER@$VPS_HOST"
-          scp "${opts[@]}" deploy/vps/{curator.compose.yaml,curator.sh,curator-deploy.sh,changeloom-curator.service,changeloom-curator.timer} \
+          scp "${opts[@]}" deploy/vps/{curator.compose.yaml,curator.sh,curator-deploy.sh,changeloom-curator.service,changeloom-curator.timer,changeloom-curator-breaking.service,changeloom-curator-breaking.timer} \
             "$remote:$VPS_APP_DIR/"
           ssh "${opts[@]}" "$remote" \
             "APP_DIR=$(printf %q "$VPS_APP_DIR") IMAGE_REPO=$(printf %q "$VPS_CURATOR_IMAGE_REPO") bash $(printf %q "$VPS_APP_DIR/curator-deploy.sh") $(printf %q "$COMMIT")"

@@ -278,16 +278,16 @@ SELECT t.id,
         WHERE pt.topic_id = COALESCE(t.parent_id, t.id) AND pr.launched
     ) AS launched,
     (t.headline OR COALESCE(p.headline, false))::boolean AS headline,
-    -- 'epoch' when no call covering the topic has succeeded yet.
+    -- 'epoch' when no regular call covering the topic has succeeded yet.
     COALESCE((
         SELECT max(fr.started_at) FROM fetch_runs fr
-        WHERE fr.status = 'succeeded' AND fr.country IS NULL AND fr.topic_ids @> ARRAY[t.id]
+        WHERE fr.status = 'succeeded' AND fr.country IS NULL AND fr.kind = 'regular' AND fr.topic_ids @> ARRAY[t.id]
     ), 'epoch')::timestamptz AS last_fetched_at,
-    -- Successful global calls covering the topic since a story last landed in it (all of them when
-    -- none has), the signal for backing off topics that keep coming back empty.
+    -- Successful regular global calls covering the topic since a story last landed in it (all of
+    -- them when none has), the signal for backing off topics that keep coming back empty.
     COALESCE((
         SELECT count(*) FROM fetch_runs fr
-        WHERE fr.status = 'succeeded' AND fr.country IS NULL AND fr.topic_ids @> ARRAY[t.id]
+        WHERE fr.status = 'succeeded' AND fr.country IS NULL AND fr.kind = 'regular' AND fr.topic_ids @> ARRAY[t.id]
             AND fr.started_at > COALESCE((
                 SELECT max(s.created_at) FROM story_topics st JOIN stories s ON s.id = st.story_id
                 WHERE st.topic_id = t.id
@@ -444,8 +444,8 @@ func (q *Queries) ListTopicRelations(ctx context.Context) ([]ListTopicRelationsR
 }
 
 const startFetchRun = `-- name: StartFetchRun :one
-INSERT INTO fetch_runs (group_slug, topic_ids, country)
-VALUES ($1, $2::bigint[], $3)
+INSERT INTO fetch_runs (group_slug, topic_ids, country, kind)
+VALUES ($1, $2::bigint[], $3, $4)
 RETURNING id
 `
 
@@ -453,10 +453,16 @@ type StartFetchRunParams struct {
 	GroupSlug string
 	TopicIds  []int64
 	Country   *string
+	Kind      string
 }
 
 func (q *Queries) StartFetchRun(ctx context.Context, arg StartFetchRunParams) (int64, error) {
-	row := q.db.QueryRow(ctx, startFetchRun, arg.GroupSlug, arg.TopicIds, arg.Country)
+	row := q.db.QueryRow(ctx, startFetchRun,
+		arg.GroupSlug,
+		arg.TopicIds,
+		arg.Country,
+		arg.Kind,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

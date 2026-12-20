@@ -44,6 +44,7 @@ type FetchRun struct {
 	CostUsd      *float64
 	TopicIds     []int64
 	Country      *string
+	Kind         string
 }
 
 type Profession struct {

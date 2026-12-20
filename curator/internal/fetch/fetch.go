@@ -237,6 +237,36 @@ func (f *Fetcher) Run(ctx context.Context) (Summary, error) {
 	return sum, err
 }
 
+// RunBreaking runs a bounded breaking-news pulse across the most-demanded non-deal topics over a
+// short lookback window. Breaking calls are recorded with kind='breaking' so they do not affect
+// regular topic cooldowns or empty-fetch backoff.
+func (f *Fetcher) RunBreaking(ctx context.Context) (Summary, error) {
+	topics, cat, err := f.load(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
+
+	var global []Topic
+	for _, t := range f.inBand(ctx, topics) {
+		if !isDealSlug(t.Slug) {
+			global = append(global, t)
+		}
+	}
+	groups := PlanBreaking(global, BreakingSettings{
+		TopicsPerCall:   f.cfg.BreakingTopicsPerCall,
+		MaxCalls:        f.cfg.BreakingMaxCalls,
+		StoriesPerTopic: f.cfg.BreakingStoriesPerTopic,
+		MinImportance:   f.cfg.BreakingMinImportance,
+		HotMinEngaged:   f.cfg.HotMinEngaged,
+		Lookback:        f.cfg.BreakingLookback,
+	}, f.now())
+	if len(groups) == 0 {
+		slog.InfoContext(ctx, "no active topics for breaking fetch")
+		return Summary{}, nil
+	}
+	return f.runGroups(ctx, groups, cat)
+}
+
 // isDealSlug reports whether slug is the deals topic or one below it. Deal topics are fetched per
 // country, never globally.
 func isDealSlug(slug string) bool {
@@ -350,7 +380,11 @@ func (f *Fetcher) runGroup(ctx context.Context, g Group, cat catalog) (groupResu
 	if g.Country != "" {
 		country = &g.Country
 	}
-	runID, err := q.StartFetchRun(ctx, db.StartFetchRunParams{GroupSlug: g.Slug, TopicIds: ids, Country: country})
+	kind := "regular"
+	if g.Breaking {
+		kind = "breaking"
+	}
+	runID, err := q.StartFetchRun(ctx, db.StartFetchRunParams{GroupSlug: g.Slug, TopicIds: ids, Country: country, Kind: kind})
 	if err != nil {
 		return groupResult{}, fmt.Errorf("record fetch run: %w", err)
 	}
@@ -386,7 +420,10 @@ func (f *Fetcher) runGroup(ctx context.Context, g Group, cat catalog) (groupResu
 	slog.DebugContext(ctx, "fetch call answer", "group", g.Slug, "output", truncate(string(out.Output), maxLoggedOutput), "turns", out.Turns)
 
 	maxAge := f.cfg.ItemMaxAge
-	if g.Country != "" {
+	switch {
+	case g.Breaking:
+		maxAge = f.cfg.BreakingLookback
+	case g.Country != "":
 		maxAge = f.cfg.DealsMaxAge
 	}
 	stories, rejected, err := ParseOutput(out.Output, cat.valid, f.now(), maxAge, g.Country)

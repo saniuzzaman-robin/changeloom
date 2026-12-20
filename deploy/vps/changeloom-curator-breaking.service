@@ -1,0 +1,18 @@
+# Periodic breaking-news pulse (curator.sh breaking), started by changeloom-curator-breaking.timer.
+# Install: copy both units to /etc/systemd/system/, then systemctl daemon-reload and
+# systemctl enable --now changeloom-curator-breaking.timer. See deploy/README.md, section VPS.
+[Unit]
+Description=changeloom breaking-news curator pulse (fetch breaking stories with Claude, then sync prod)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+WorkingDirectory=/srv/changeloom
+ExecStart=/usr/bin/bash /srv/changeloom/curator.sh breaking
+# A bounded 3-call breaking pulse should finish in a few minutes; cap well below the 4h cadence.
+TimeoutStartSec=30m
+TimeoutStopSec=90

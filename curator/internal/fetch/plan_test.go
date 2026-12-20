@@ -2,6 +2,7 @@ package fetch_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +310,57 @@ func TestPlanBacksOffEmptyTopics(t *testing.T) {
 	groups, _ = fetch.Plan(topics, settings, now)
 	if n := len(slugsOf(groups[0])); n != 5 {
 		t.Errorf("with the backoff off %d topics are due, want 5", n)
+	}
+}
+
+func TestPlanBreaking(t *testing.T) {
+	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	settings := fetch.BreakingSettings{
+		TopicsPerCall:   2,
+		MaxCalls:        2,
+		StoriesPerTopic: 1,
+		MinImportance:   5,
+		HotMinEngaged:   1,
+		Lookback:        6 * time.Hour,
+	}
+	topics := []fetch.Topic{
+		{Slug: "cold", Launched: true, Priority: 1},                                                       // no demand: skipped
+		{Slug: "parent", HasChildren: true, Followers: 10},                                                // parent: skipped, demand inherited by child
+		{Slug: "parent/child", ParentSlug: "parent", Priority: 3, LastFetchedAt: now.Add(-1 * time.Hour)}, // warm via parent, ignores cooldown
+		{Slug: "hot", Engaged7d: 5, Priority: 3, LastFetchedAt: now.Add(-10 * time.Minute)},               // hot, ignores cooldown
+		{Slug: "headline", Headline: true, Priority: 2},                                                   // warm via headline
+		{Slug: "followed", Followers: 3, Priority: 4},                                                     // warm via followers
+		{Slug: "extra", Followers: 1, Priority: 5},                                                        // warm, cut by MaxCalls=2 (2*2=4 topics)
+	}
+
+	groups := fetch.PlanBreaking(topics, settings, now)
+	if len(groups) != 2 {
+		t.Fatalf("got %d groups, want 2: %+v", len(groups), groups)
+	}
+
+	// Expected order: hot (engaged=5), parent/child (demand=10), followed (demand=3), headline (demand=0, priority=2).
+	// extra (demand=1) is still ahead of headline (demand=0), so headline is cut by MaxCalls=2.
+	wantFirst := []string{"hot", "parent/child"}
+	if got := slugsOf(groups[0]); !slices.Equal(got, wantFirst) {
+		t.Errorf("group 0 topics = %v, want %v", got, wantFirst)
+	}
+	wantSecond := []string{"followed", "extra"}
+	if got := slugsOf(groups[1]); !slices.Equal(got, wantSecond) {
+		t.Errorf("group 1 topics = %v, want %v", got, wantSecond)
+	}
+
+	for i, g := range groups {
+		if !g.Breaking {
+			t.Errorf("group %d: Breaking = false, want true", i)
+		}
+		if !strings.HasPrefix(g.Slug, "breaking:") {
+			t.Errorf("group %d: Slug = %q, want breaking: prefix", i, g.Slug)
+		}
+		if wantSince := now.Add(-6 * time.Hour); !g.Since.Equal(wantSince) {
+			t.Errorf("group %d: Since = %v, want %v", i, g.Since, wantSince)
+		}
+		if g.MinImportance != 5 || g.PerTopic != 1 {
+			t.Errorf("group %d: MinImportance=%d PerTopic=%d, want 5, 1", i, g.MinImportance, g.PerTopic)
+		}
 	}
 }
