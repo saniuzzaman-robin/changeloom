@@ -136,6 +136,21 @@ type Config struct {
 	// DealsMaxAge drops deals published longer ago than this (CURATOR_DEALS_MAX_AGE_DAYS).
 	DealsMaxAge time.Duration
 
+	// BreakingMaxCalls caps the AI calls per breaking-news run (CURATOR_BREAKING_MAX_CALLS).
+	BreakingMaxCalls int
+	// BreakingTopicsPerCall is the most topics packed into one breaking call
+	// (CURATOR_BREAKING_TOPICS_PER_CALL).
+	BreakingTopicsPerCall int
+	// BreakingLookback is how far back a breaking call searches and the oldest publish time
+	// accepted (CURATOR_BREAKING_LOOKBACK, a Go duration).
+	BreakingLookback time.Duration
+	// BreakingMinImportance is the least importance, 1 to 5, a breaking story needs to be stored
+	// (CURATOR_BREAKING_MIN_IMPORTANCE).
+	BreakingMinImportance int
+	// BreakingStoriesPerTopic is the most stories asked for per topic in a breaking call
+	// (CURATOR_BREAKING_STORIES_PER_TOPIC).
+	BreakingStoriesPerTopic int
+
 	// RunEnvs are the hosted envs `curator run` pulls from (CURATOR_RUN_ENVS,
 	// comma-separated; default prod).
 	RunEnvs []Env
@@ -255,6 +270,11 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("OLLAMA_TIMEOUT must be a positive Go duration such as 20m, got %q", os.Getenv("OLLAMA_TIMEOUT")))
 	}
 
+	breakingLookback, err := time.ParseDuration(getenv("CURATOR_BREAKING_LOOKBACK", "6h"))
+	if err != nil || breakingLookback <= 0 {
+		errs = append(errs, fmt.Errorf("CURATOR_BREAKING_LOOKBACK must be a positive Go duration such as 6h, got %q", os.Getenv("CURATOR_BREAKING_LOOKBACK")))
+	}
+
 	provider := Provider(getenv("CURATOR_AI_PROVIDER", string(ProviderClaude)))
 	if !slices.Contains(Providers, provider) {
 		errs = append(errs, fmt.Errorf("CURATOR_AI_PROVIDER must be one of %v, got %q", Providers, provider))
@@ -319,6 +339,12 @@ func Load() (Config, error) {
 		DealsMaxCallsPerRun: envInt(&errs, "CURATOR_DEALS_MAX_CALLS_PER_RUN", 4),
 		DealsMaxAge:         time.Duration(envInt(&errs, "CURATOR_DEALS_MAX_AGE_DAYS", 7)) * 24 * time.Hour,
 
+		BreakingMaxCalls:        envInt(&errs, "CURATOR_BREAKING_MAX_CALLS", 3),
+		BreakingTopicsPerCall:   envInt(&errs, "CURATOR_BREAKING_TOPICS_PER_CALL", 10),
+		BreakingLookback:        breakingLookback,
+		BreakingMinImportance:   envInt(&errs, "CURATOR_BREAKING_MIN_IMPORTANCE", 5),
+		BreakingStoriesPerTopic: envInt(&errs, "CURATOR_BREAKING_STORIES_PER_TOPIC", 1),
+
 		PruneMaxAge: time.Duration(envInt(&errs, "CURATOR_PRUNE_MAX_AGE_DAYS", 15)) * 24 * time.Hour,
 	}
 
@@ -351,6 +377,9 @@ func Load() (Config, error) {
 
 	if cfg.MinImportance > 5 {
 		errs = append(errs, fmt.Errorf("CURATOR_MIN_IMPORTANCE must be 1 to 5, got %d", cfg.MinImportance))
+	}
+	if cfg.BreakingMinImportance > 5 {
+		errs = append(errs, fmt.Errorf("CURATOR_BREAKING_MIN_IMPORTANCE must be 1 to 5, got %d", cfg.BreakingMinImportance))
 	}
 
 	defaultStyle := PromptCompact

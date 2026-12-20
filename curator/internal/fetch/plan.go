@@ -57,6 +57,8 @@ type Group struct {
 	// Also are topic slugs besides Topics that stories may be tagged with: their parents and
 	// related topics.
 	Also []string
+	// Breaking marks a short-lookback, high-bar breaking-news pulse call.
+	Breaking bool
 }
 
 // PlanSettings bound a plan.
@@ -250,4 +252,116 @@ func Plan(topics []Topic, s PlanSettings, now time.Time) (groups []Group, deferr
 		groups[i].MinImportance = s.MinImportance
 	}
 	return groups, deferred
+}
+
+// BreakingSettings bound a breaking-news pulse plan.
+type BreakingSettings struct {
+	TopicsPerCall   int
+	MaxCalls        int
+	StoriesPerTopic int
+	MinImportance   int
+	HotMinEngaged   int
+	Lookback        time.Duration
+}
+
+// PlanBreaking picks the most-demanded leaf topics (engaged, followed, profession-backed, or
+// headline) and packs them into at most s.MaxCalls breaking-news groups of at most s.TopicsPerCall
+// topics. Unlike Plan it ignores regular cooldowns, intervals, and empty-fetch backoff so breaking
+// pulses stay independent of the nightly catalog sweep.
+func PlanBreaking(topics []Topic, s BreakingSettings, now time.Time) []Group {
+	if s.MaxCalls <= 0 || s.TopicsPerCall <= 0 {
+		return nil
+	}
+	bySlug := make(map[string]Topic, len(topics))
+	for _, t := range topics {
+		bySlug[t.Slug] = t
+	}
+
+	type breakingFamily struct {
+		key      string
+		topics   []Topic
+		tier     tier
+		engaged  int
+		demand   int
+		priority int
+		views    int
+	}
+
+	byKey := map[string]*breakingFamily{}
+	var families []*breakingFamily
+	for _, t := range topics {
+		if t.HasChildren {
+			continue
+		}
+		parent := bySlug[t.ParentSlug]
+		p := t.Priority
+		if p < topiccatalog.MinPriority || p > topiccatalog.MaxPriority {
+			p = topiccatalog.DefaultPriority
+		}
+		engaged := t.Engaged7d + parent.Engaged7d
+		views := t.Views7d + parent.Views7d
+		demand := t.Followers + parent.Followers + t.ProfessionUsers + parent.ProfessionUsers
+		if engaged == 0 && demand == 0 && !t.Headline {
+			continue
+		}
+		tr := tierWarm
+		if engaged >= s.HotMinEngaged {
+			tr = tierHot
+		}
+		key := cmp.Or(t.ParentSlug, t.Slug)
+		f := byKey[key]
+		if f == nil {
+			f = &breakingFamily{key: key, tier: tr, priority: p}
+			byKey[key] = f
+			families = append(families, f)
+		}
+		f.topics = append(f.topics, t)
+		f.tier = min(f.tier, tr)
+		f.engaged = max(f.engaged, engaged)
+		f.demand = max(f.demand, demand)
+		f.priority = min(f.priority, p)
+		f.views = max(f.views, views)
+	}
+
+	slices.SortFunc(families, func(a, b *breakingFamily) int {
+		return cmp.Or(
+			cmp.Compare(a.tier, b.tier),
+			cmp.Compare(b.engaged, a.engaged),
+			cmp.Compare(b.demand, a.demand),
+			cmp.Compare(a.priority, b.priority),
+			cmp.Compare(b.views, a.views),
+			cmp.Compare(a.key, b.key),
+		)
+	})
+
+	var groups []Group
+	for _, f := range families {
+		slices.SortFunc(f.topics, func(a, b Topic) int { return cmp.Compare(a.Slug, b.Slug) })
+		for chunk := range slices.Chunk(f.topics, s.TopicsPerCall) {
+			i := slices.IndexFunc(groups, func(g Group) bool { return len(g.Topics)+len(chunk) <= s.TopicsPerCall })
+			if i < 0 {
+				groups = append(groups, Group{})
+				i = len(groups) - 1
+			}
+			g := &groups[i]
+			g.Topics = append(g.Topics, chunk...)
+			if !slices.Contains(strings.Split(g.Slug, "+"), f.key) {
+				g.Slug = strings.TrimPrefix(g.Slug+"+"+f.key, "+")
+			}
+		}
+	}
+
+	if len(groups) > s.MaxCalls {
+		groups = groups[:s.MaxCalls]
+	}
+
+	since := now.Add(-s.Lookback)
+	for i := range groups {
+		groups[i].Slug = "breaking:" + groups[i].Slug
+		groups[i].Since = since
+		groups[i].PerTopic = s.StoriesPerTopic
+		groups[i].MinImportance = s.MinImportance
+		groups[i].Breaking = true
+	}
+	return groups
 }

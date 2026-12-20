@@ -41,10 +41,12 @@ commands:
                                    --remote applies only the backend migrations to the hosted DB
                                    of ENV (staging, the default, or prod): REMOTE_DATABASE_URL_<ENV>
   seed                             load the profession and topic catalog (seed/catalog/) into the local DB
-  fetch [--all] [--rank FROM-TO]   fetch new stories with Claude into the local DB; --all repeats
-                                   until every due topic has been fetched; --rank limits it to the
-                                   topics ranked FROM-TO (e.g. 1-100, or 401- for the rest) by
-                                   priority, then demand
+  fetch [--all] [--breaking] [--rank FROM-TO]
+                                   fetch new stories with Claude into the local DB; --all repeats
+                                   until every due topic has been fetched; --breaking runs a short,
+                                   high-bar breaking-news pulse across active topics; --rank limits
+                                   it to the topics ranked FROM-TO (e.g. 1-100, or 401- for the rest)
+                                   by priority, then demand
   requests pull [--env ENV]        copy pending topic requests and follower counts from the hosted
                                    DB of ENV (staging, the default, or prod)
   requests group [--dry-run]       turn pending requests into topics with Claude
@@ -59,10 +61,13 @@ commands:
                                    or requested is kept, except a topic a catalog topic replaces
                                    (replaces:), whose follows, mutes, stories and requests move to it
                                    first. Without --apply it only reports.
-  run [--full] [--rank FROM-TO]    pull demand and fetch, for each env in CURATOR_RUN_ENVS
-                                   (default prod); --full repeats fetch until every topic is covered. It neither syncs nor prunes: use sync and
-                                   prune. User topic requests are not handled: use requests pull,
-                                   requests group, then sync. --rank as in fetch
+  run [--full] [--breaking] [--rank FROM-TO]
+                                   pull demand and fetch, for each env in CURATOR_RUN_ENVS
+                                   (default prod); --full repeats fetch until every topic is covered;
+                                   --breaking runs a breaking-news pulse across active topics. It
+                                   neither syncs nor prunes: use sync and prune. User topic requests
+                                   are not handled: use requests pull, requests group, then sync.
+                                   --rank as in fetch
 
 Configuration comes from the environment; see curator/.env.example.
 `
@@ -119,15 +124,19 @@ func run(args []string) error {
 	case "fetch":
 		fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
 		all := fs.Bool("all", false, "repeat until every due topic has been fetched")
+		breaking := fs.Bool("breaking", false, "run a short-lookback, high-bar breaking-news pulse across active topics")
 		rank := fs.String("rank", "", rankUsage)
 		if err := parse(fs, rest); err != nil {
 			return err
+		}
+		if *all && *breaking {
+			return fmt.Errorf("%w: fetch: --all and --breaking cannot be used together", errUsage)
 		}
 		band, err := parseBand(*rank)
 		if err != nil {
 			return err
 		}
-		return runFetch(ctx, cfg, *all, band)
+		return runFetch(ctx, cfg, *all, *breaking, band)
 	case "prune":
 		fs := flag.NewFlagSet("prune", flag.ContinueOnError)
 		envName := fs.String("env", string(config.EnvStaging), "hosted environment to prune: staging or prod")
@@ -171,15 +180,19 @@ func run(args []string) error {
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ContinueOnError)
 		full := fs.Bool("full", false, "repeat fetch until every topic is covered")
+		breaking := fs.Bool("breaking", false, "run a short-lookback, high-bar breaking-news pulse across active topics")
 		rank := fs.String("rank", "", rankUsage)
 		if err := parse(fs, rest); err != nil {
 			return err
+		}
+		if *full && *breaking {
+			return fmt.Errorf("%w: run: --full and --breaking cannot be used together", errUsage)
 		}
 		band, err := parseBand(*rank)
 		if err != nil {
 			return err
 		}
-		return runAll(ctx, cfg, *full, band)
+		return runAll(ctx, cfg, *full, *breaking, band)
 	default:
 		return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 	}
@@ -336,7 +349,7 @@ func runGroup(ctx context.Context, cfg config.Config, local *pgxpool.Pool, dryRu
 	return nil
 }
 
-func runFetch(ctx context.Context, cfg config.Config, all bool, band fetch.Band) error {
+func runFetch(ctx context.Context, cfg config.Config, all, breaking bool, band fetch.Band) error {
 	pool, err := openPool(ctx, "LOCAL_DATABASE_URL", cfg.LocalDatabaseURL)
 	if err != nil {
 		return err
@@ -348,6 +361,12 @@ func runFetch(ctx context.Context, cfg config.Config, all bool, band fetch.Band)
 		return err
 	}
 	f := fetch.New(pool, runner, cfg).WithBand(band)
+	if breaking {
+		sum, err := f.RunBreaking(ctx)
+		slog.InfoContext(ctx, "breaking fetch finished", "calls", sum.Calls, "failed", sum.Failed, "added", sum.Added,
+			"merged", sum.Merged, "rejected", sum.Rejected, "cost_usd", sum.CostUSD)
+		return err
+	}
 	var errs []error
 	for pass := 1; ; pass++ {
 		sum, err := f.Run(ctx)
@@ -494,7 +513,7 @@ func syncEnv(ctx context.Context, cfg config.Config, local *pgxpool.Pool, env co
 // runAll is a demand pull and fetch. With full, fetch repeats until every topic is covered. The pull runs for each hosted env with a database URL. Sync and prune are separate
 // commands. A failing step is logged and the run continues where that is safe; the error returned
 // lists every failed step.
-func runAll(ctx context.Context, cfg config.Config, full bool, band fetch.Band) error {
+func runAll(ctx context.Context, cfg config.Config, full, breaking bool, band fetch.Band) error {
 	local, err := openPool(ctx, "LOCAL_DATABASE_URL", cfg.LocalDatabaseURL)
 	if err != nil {
 		return err
@@ -527,7 +546,7 @@ func runAll(ctx context.Context, cfg config.Config, full bool, band fetch.Band) 
 	for _, env := range envs {
 		step("demand pull "+string(env), func() error { return pullDemand(ctx, cfg, local, env) })
 	}
-	step("fetch", func() error { return runFetch(ctx, cfg, full, band) })
+	step("fetch", func() error { return runFetch(ctx, cfg, full, breaking, band) })
 	return errors.Join(errs...)
 }
 

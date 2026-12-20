@@ -53,3 +53,19 @@ func TestPromptKnownStoriesListTitlesOnly(t *testing.T) {
 		t.Errorf("prompt lacks the known story:\n%s", p)
 	}
 }
+
+func TestPromptBreakingSection(t *testing.T) {
+	since := time.Date(2026, 10, 2, 6, 30, 0, 0, time.UTC)
+	regular := fetch.Group{Topics: []fetch.Topic{{Slug: "languages/go", Name: "Go"}}, Since: since, PerTopic: 3, MinImportance: 3}
+	breaking := fetch.Group{Topics: []fetch.Topic{{Slug: "languages/go", Name: "Go"}}, Since: since, PerTopic: 1, MinImportance: 5, Breaking: true}
+
+	for _, style := range []config.PromptStyle{config.PromptFrontier, config.PromptCompact} {
+		if p := fetch.Prompt(style, regular, nil); strings.Contains(p, "## Breaking news") {
+			t.Errorf("%s regular prompt unexpectedly has breaking section", style)
+		}
+		p := fetch.Prompt(style, breaking, nil)
+		if !strings.Contains(p, "## Breaking news") || !strings.Contains(p, "2026-10-02T06:30:00Z") || !strings.Contains(p, "importance 5 or higher") {
+			t.Errorf("%s breaking prompt missing expected breaking instructions:\n%s", style, p)
+		}
+	}
+}

@@ -86,6 +86,8 @@ func testConfig() config.Config {
 		HotMinEngaged: 1, WarmInterval: 24 * time.Hour,
 		PriorityIntervals: [5]time.Duration{48 * time.Hour, 96 * time.Hour, 168 * time.Hour, 336 * time.Hour, 672 * time.Hour},
 		DealsEnabled:      true, DealsMaxCountries: 5, DealsMaxCallsPerRun: 4, DealsMaxAge: 7 * 24 * time.Hour,
+		BreakingMaxCalls: 3, BreakingTopicsPerCall: 10, BreakingLookback: 6 * time.Hour,
+		BreakingMinImportance: 5, BreakingStoriesPerTopic: 1,
 	}
 }
 
@@ -425,5 +427,67 @@ func TestFetchStaysInTheRankBand(t *testing.T) {
 	fake := empty()
 	if sum, err := fetch.New(pool, fake, testConfig()).WithBand(fetch.Band{From: 3}).Run(t.Context()); err != nil || sum.Calls != 0 || len(fake.prompts) != 0 {
 		t.Errorf("fetch beyond the last rank: %+v, %v, %d prompts", sum, err, len(fake.prompts))
+	}
+}
+
+func TestRunBreaking(t *testing.T) {
+	ctx := t.Context()
+	pool := setup(t)
+
+	// Give languages/go active demand; leave security cold (no followers/engaged/headline).
+	exec(t, pool, `
+		INSERT INTO topic_stats (topic_id, env, followers, engaged_7d)
+		SELECT id, 'prod', 5, 2 FROM topics WHERE slug = 'languages/go'
+	`)
+
+	now := time.Now().UTC()
+	fake := &fakeClaude{responses: []any{
+		map[string]any{
+			"stories": []any{
+				// Valid breaking story (importance 5, 1h ago).
+				story("Critical Go zero-day", "https://go.dev/blog/zero-day", now.Add(-1*time.Hour), func(m map[string]any) {
+					m["importance"] = 5
+					m["kind"] = "security"
+					m["severity"] = "critical"
+				}),
+				// Below breaking importance floor (importance 4): dropped, not rejected.
+				story("Go minor update", "https://go.dev/blog/minor", now.Add(-1*time.Hour), func(m map[string]any) {
+					m["importance"] = 4
+				}),
+				// Older than 6h breaking lookback: rejected.
+				story("Old Go breaking news", "https://go.dev/blog/old", now.Add(-10*time.Hour), func(m map[string]any) {
+					m["importance"] = 5
+				}),
+			},
+		},
+	}}
+
+	cfg := testConfig()
+	cfg.FetchCooldown = 48 * time.Hour
+	sum, err := fetch.New(pool, fake, cfg).RunBreaking(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Calls != 1 || sum.Added != 1 || sum.Rejected != 1 {
+		t.Fatalf("breaking summary = %+v, want Calls=1 Added=1 Rejected=1", sum)
+	}
+	if !strings.Contains(fake.prompts[0], "- languages/go:") || strings.Contains(fake.prompts[0], "- security:") {
+		t.Errorf("breaking prompt should include only active languages/go:\n%s", fake.prompts[0])
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetch_runs WHERE kind = 'breaking' AND status = 'succeeded'`); n != 1 {
+		t.Errorf("breaking fetch runs = %d, want 1", n)
+	}
+
+	// A breaking run must not trip the regular 48h cooldown: Run() still fetches languages/go.
+	regularFake := &fakeClaude{responses: []any{map[string]any{"stories": []any{}}}}
+	regSum, err := fetch.New(pool, regularFake, cfg).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regSum.Calls != 1 || !strings.Contains(regularFake.prompts[0], "- languages/go:") {
+		t.Errorf("regular run after breaking run skipped languages/go: summary=%+v, prompts=%v", regSum, regularFake.prompts)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetch_runs WHERE kind = 'regular' AND status = 'succeeded'`); n != 1 {
+		t.Errorf("regular fetch runs = %d, want 1", n)
 	}
 }

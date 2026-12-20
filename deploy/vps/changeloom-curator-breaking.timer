@@ -1,0 +1,11 @@
+# Starts changeloom-curator-breaking.service every 4 hours (00:00, 04:00, 08:00, 12:00, 16:00, 20:00).
+# Skips cleanly if the nightly curator run is holding .curator.lock.
+[Unit]
+Description=Every-4-hours changeloom breaking-news curator pulse
+
+[Timer]
+OnCalendar=*-*-* 00/4:00 Asia/Singapore
+Persistent=false
+
+[Install]
+WantedBy=timers.target

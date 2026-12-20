@@ -118,6 +118,9 @@ CURATOR_AI_RUN = cd $(CURATOR) && $(if $(AI),CURATOR_AI_PROVIDER=$(AI)) $(if $(M
 curator-fetch: ## Fetch stories for due topics with real AI calls (optional AI= MODEL= PROMPT=)
 	$(CURATOR_AI_RUN) fetch
 
+curator-breaking: ## Run a breaking-news pulse across active topics with real AI calls (optional AI= MODEL= PROMPT=)
+	$(CURATOR_AI_RUN) fetch --breaking
+
 # Ranked tiers (see `fetch.Rank`): the top CURATOR_CLAUDE_TOP topics use Claude, `curator-full` (local LLM) takes the rest, most important first.
 CURATOR_CLAUDE_TOP ?= 100
 CURATOR_CLAUDE_TO := $(CURATOR_CLAUDE_TOP)

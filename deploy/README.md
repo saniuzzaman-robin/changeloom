@@ -321,11 +321,15 @@ The topic catalog (`curator/seed/catalog/`) and the keys below are tuned in `cur
 Every night at 03:00 Asia/Singapore, `changeloom-curator.timer` on the VPS runs `curator.sh`, which starts the
 `curator-db` Postgres container, runs the curator image once (`curator/deploy/job.sh`: migrate, seed, `run --full`
 for every due topic with Claude, then `sync --env prod` and `prune --env prod`) and stops `curator-db` again.
+Every 4 hours (`00:00, 04:00, 08:00, 12:00, 16:00, 20:00 Asia/Singapore`), `changeloom-curator-breaking.timer` runs
+`curator.sh breaking` (`run --breaking` + `sync --env prod`, skipping `prune`) to catch major topic-matched
+breaking news (`importance = 5`) across active topics without resetting nightly cooldowns or empty-fetch backoff;
+if the nightly run is still active, it skips cleanly.
 **The job publishes to prod on its own**; there is no `make curator-sync` review step for prod any more. If the
 fetch stops partway (e.g. a subscription limit), what it fetched is still synced and the run exits non-zero;
 `CURATOR_FETCH_COOLDOWN=48h` makes the next night start with the topics it missed. The files are
-`deploy/vps/curator.{compose.yaml,sh}`, `curator-deploy.sh`, `changeloom-curator.{service,timer}` and the two
-env examples. Do this after the VPS steps above (the `deploy` user, Docker and the CI deploy key exist).
+`deploy/vps/curator.{compose.yaml,sh}`, `curator-deploy.sh`, `changeloom-curator.{service,timer}`,
+`changeloom-curator-breaking.{service,timer}` and the two env examples. Do this after the VPS steps above (the `deploy` user, Docker and the CI deploy key exist).
 `<vps-ip>` is the server; commands run on it as `deploy` (`ssh deploy@<vps-ip>`) use
 `C='docker compose -f /srv/changeloom/curator.compose.yaml'`.
 
@@ -368,10 +372,10 @@ env examples. Do this after the VPS steps above (the `deploy` user, Docker and t
    **From now on the laptop never syncs or prunes prod**, or two sources diverge: set `CURATOR_RUN_ENVS=staging`
    in the laptop's `curator/.env`, and use `DEPLOY_ENV=staging` (the default) for `curator-sync`,
    `curator-prune` and `curator-requests`. Laptop runs stay for local and staging.
-5. **Timer** (as root, once; CI keeps the copies in `/srv/changeloom/` current, so rerun this when a unit changes):
+5. **Timers** (as root, once; CI keeps the copies in `/srv/changeloom/` current, so rerun this when a unit changes):
    ```sh
-   ssh sg1 'sudo install -m 644 /srv/changeloom/changeloom-curator.{service,timer} /etc/systemd/system/ \
-     && sudo systemctl daemon-reload && sudo systemctl enable --now changeloom-curator.timer'
+   ssh sg1 'sudo install -m 644 /srv/changeloom/changeloom-curator.{service,timer} /srv/changeloom/changeloom-curator-breaking.{service,timer} /etc/systemd/system/ \
+     && sudo systemctl daemon-reload && sudo systemctl enable --now changeloom-curator.timer changeloom-curator-breaking.timer'
    ```
 6. **First run** by hand, then follow it (a full run takes hours):
    ```sh
